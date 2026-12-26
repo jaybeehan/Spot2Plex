@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spot2Plex</title>
+<style>
+  :root { --bg: #0f0f13; --card: #1a1a24; --border: #2a2a3a; --text: #e0e0e8;
+          --dim: #888; --green: #1db954; --green-d: #168d40; --red: #e54545;
+          --blue: #4a9eff; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+         background: var(--bg); color: var(--text); line-height: 1.5; padding: 1.5rem; }
+  h1 { font-size: 1.6rem; margin-bottom: .3rem; }
+  h2 { font-size: 1.1rem; color: var(--dim); margin-bottom: 1rem; font-weight: 400; }
+  h3 { font-size: 1rem; margin-bottom: .8rem; }
+  a { color: var(--green); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 820px; margin: 0 auto; }
+  .header { display: flex; align-items: center; gap: 1rem; margin-bottom: 1.5rem; }
+  .header h1 span { color: var(--green); }
+  .flash { padding: .6rem 1rem; border-radius: 6px; margin-bottom: 1rem; font-size: .9rem; }
+  .flash.success { background: #1db95422; border: 1px solid var(--green); }
+  .flash.error { background: #e5454522; border: 1px solid var(--red); }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+          padding: 1.2rem; margin-bottom: 1.2rem; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: .8rem; margin-bottom: 1.2rem; }
+  .stat { background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+          padding: .8rem; text-align: center; }
+  .stat .n { font-size: 1.8rem; font-weight: 700; color: var(--green); }
+  .stat .l { font-size: .75rem; color: var(--dim); text-transform: uppercase; letter-spacing: .05em; }
+  label { display: block; font-size: .85rem; color: var(--dim); margin-bottom: .3rem; }
+  input[type=text], input[type=file] { width: 100%; padding: .55rem .8rem; background: var(--bg);
+         border: 1px solid var(--border); border-radius: 6px; color: var(--text); font-size: .9rem; }
+  input[type=text]:focus { outline: none; border-color: var(--green); }
+  .btn { display: inline-block; padding: .55rem 1.2rem; border: none; border-radius: 6px;
+         font-size: .9rem; cursor: pointer; font-weight: 500; transition: .15s; }
+  .btn-green { background: var(--green); color: #fff; }
+  .btn-green:hover { background: var(--green-d); }
+  .btn-outline { background: transparent; border: 1px solid var(--border); color: var(--text); }
+  .btn-outline:hover { border-color: var(--green); color: var(--green); }
+  .btn-red { background: transparent; border: 1px solid var(--red); color: var(--red); font-size: .8rem; padding: .3rem .7rem; }
+  .btn-red:hover { background: var(--red); color: #fff; }
+  .row { display: flex; gap: .8rem; align-items: end; flex-wrap: wrap; }
+  .row .grow { flex: 1; min-width: 200px; }
+  .or { text-align: center; color: var(--dim); font-size: .85rem; padding: .6rem 0; }
+  .playlist { display: flex; justify-content: space-between; align-items: center;
+              padding: .6rem 0; border-bottom: 1px solid var(--border); }
+  .playlist:last-child { border: none; }
+  .playlist .name { font-weight: 500; }
+  .playlist .meta { font-size: .8rem; color: var(--dim); }
+  .playlist .actions { display: flex; gap: .4rem; }
+  .sync-box { padding: .8rem; border-radius: 6px; }
+  .sync-box.running { background: #1db95415; border: 1px solid var(--green); }
+  .sync-box.idle { background: var(--bg); border: 1px solid var(--border); }
+  .log { max-height: 250px; overflow-y: auto; font-family: monospace; font-size: .8rem;
+         color: var(--dim); margin-top: .6rem; white-space: pre-wrap; }
+  .connect-bar { display: flex; justify-content: space-between; align-items: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <h1><span>Spot</span>2<span>Plex</span></h1>
+  </div>
+
+  {% with messages = get_flashed_messages(with_categories=true) %}
+  {% for cat, msg in messages %}
+  <div class="flash {{ cat }}">{{ msg }}</div>
+  {% endfor %}
+  {% endwith %}
+
+  <!-- Stats -->
+  <div class="stats">
+    <div class="stat"><div class="n">{{ stats.downloaded }}</div><div class="l">Downloaded</div></div>
+    <div class="stat"><div class="n">{{ stats.pending }}</div><div class="l">Pending</div></div>
+    <div class="stat"><div class="n">{{ stats.submitted }}</div><div class="l">In TorBox</div></div>
+    <div class="stat"><div class="n">{{ stats.not_found }}</div><div class="l">Not Found</div></div>
+  </div>
+
+  <!-- Spotify Connection -->
+  <div class="card">
+    <div class="connect-bar">
+      {% if connected %}
+        <span style="color:var(--green)">Connected to Spotify</span>
+        <a href="/disconnect" class="btn btn-outline" style="font-size:.8rem; padding:.3rem .8rem;">Disconnect</a>
+      {% elif has_spotify %}
+        <span style="color:var(--dim)">Not connected to Spotify</span>
+        <a href="/connect" class="btn btn-green">Connect Spotify</a>
+      {% else %}
+        <span style="color:var(--dim)">Set SPOTIFY_CLIENT_ID / SECRET in .env to enable</span>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Import -->
+  <div class="card">
+    <h3>Add a Playlist</h3>
+    {% if connected %}
+    <form method="post" action="/import-playlist">
+      <div class="row">
+        <div class="grow">
+          <label>Spotify playlist URL</label>
+          <input type="text" name="playlist_url" placeholder="https://open.spotify.com/playlist/...">
+        </div>
+        <button type="submit" class="btn btn-green">Import</button>
+      </div>
+    </form>
+    <div style="margin-top:.6rem">
+      <a href="/browse" style="font-size:.85rem">Browse your Spotify playlists</a>
+    </div>
+    <div class="or">or</div>
+    {% endif %}
+    <form method="post" action="/import-csv" enctype="multipart/form-data">
+      <div class="row">
+        <div class="grow">
+          <label>Upload CSV (Exportify or simple artist/track/album)</label>
+          <input type="file" name="csv_file" accept=".csv">
+        </div>
+        <button type="submit" class="btn btn-outline">Upload</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Sync -->
+  <div class="card">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:.8rem;">
+      <h3 style="margin:0">Sync</h3>
+      <form method="post" action="/sync" style="margin:0">
+        <button type="submit" class="btn btn-green" {% if sync_status.running %}disabled{% endif %}>
+          {% if sync_status.running %}Syncing ...{% else %}Sync Now{% endif %}
+        </button>
+      </form>
+    </div>
+    <div class="sync-box {{ 'running' if sync_status.running else 'idle' }}">
+      <div>{{ sync_status.message or 'Idle' }}</div>
+      {% if sync_status.log %}
+      <div class="log" id="log">{% for line in sync_status.log %}{{ line }}
+{% endfor %}</div>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Playlists -->
+  {% if playlists %}
+  <div class="card">
+    <h3>Imported Playlists</h3>
+    {% for p in playlists %}
+    <div class="playlist">
+      <div>
+        <div class="name">{{ p.name }}</div>
+        <div class="meta">{{ p.track_count }} tracks · imported {{ p.created_at[:10] }}</div>
+      </div>
+      <div class="actions">
+        <form method="post" action="/delete-playlist/{{ p.id }}">
+          <button type="submit" class="btn btn-red">Remove</button>
+        </form>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+
+{% if sync_status.running %}
+<script>
+setTimeout(function(){ location.reload(); }, 10000);
+var el = document.getElementById('log');
+if (el) el.scrollTop = el.scrollHeight;
+</script>
+{% endif %}
+</body>
+</html>

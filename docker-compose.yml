@@ -1,0 +1,61 @@
+services:
+  nordvpn:
+    image: ghcr.io/bubuntux/nordvpn
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    devices:
+      - /dev/net/tun
+    environment:
+      - TOKEN=${NORDVPN_TOKEN}
+      - CONNECT=${NORDVPN_COUNTRY:-United_States}
+      - TECHNOLOGY=NordLynx
+      - NETWORK=${LOCAL_NETWORK:-192.168.0.0/16}
+    sysctls:
+      - net.ipv6.conf.all.disable_ipv6=1
+    ports:
+      - "9696:9696"   # Prowlarr web UI
+      - "5000:5000"   # Spot2Plex web UI
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "https://api.torbox.app/"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr:latest
+    network_mode: service:nordvpn
+    depends_on:
+      nordvpn:
+        condition: service_healthy
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - TZ=${TZ:-America/Denver}
+    volumes:
+      - ./config/prowlarr:/config
+    restart: unless-stopped
+
+  spot2plex:
+    build: .
+    network_mode: service:nordvpn
+    depends_on:
+      nordvpn:
+        condition: service_healthy
+    environment:
+      - TORBOX_API_KEY=${TORBOX_API_KEY}
+      - PROWLARR_URL=http://localhost:9696
+      - PROWLARR_API_KEY=${PROWLARR_API_KEY}
+      - MUSIC_DIR=/Liked
+      - DATA_DIR=/app/data
+      - QUALITY=${QUALITY:-any}
+      - SPOTIFY_CLIENT_ID=${SPOTIFY_CLIENT_ID}
+      - SPOTIFY_CLIENT_SECRET=${SPOTIFY_CLIENT_SECRET}
+      - SPOTIFY_REDIRECT_URI=${SPOTIFY_REDIRECT_URI:-http://localhost:5000/callback}
+    volumes:
+      - ./data:/app/data
+      - ./Liked:/Liked
+    command: ["web", "--host", "0.0.0.0"]
+    restart: unless-stopped

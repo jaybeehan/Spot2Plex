@@ -1,0 +1,8 @@
+.env
+config/
+data/
+Liked/
+manual/
+__pycache__/
+*.pyc
+*.egg-info/

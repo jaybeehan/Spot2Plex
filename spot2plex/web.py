@@ -1,0 +1,407 @@
+import io
+import os
+import secrets
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+from flask import (Flask, redirect, render_template, request,
+                   session, url_for, flash, jsonify)
+
+from .config import Config
+from .csv_parser import parse_csv, Track, group_by_album
+from .db import TrackDB
+from .prowlarr import ProwlarrClient
+from .torbox import TorboxClient, TorboxError, AUDIO_EXTENSIONS
+from .organizer import organize_file
+from .spotify import SpotifyClient
+
+_sync_status: dict = {"running": False, "message": "", "log": []}
+_sync_lock = threading.Lock()
+
+
+def create_app(cfg: Config | None = None) -> Flask:
+    app = Flask(__name__, template_folder=str(
+        Path(__file__).parent / "templates"))
+    app.secret_key = os.environ.get("FLASK_SECRET", secrets.token_hex(24))
+    if cfg is None:
+        cfg = Config()
+    app.config["CFG"] = cfg
+
+    db = TrackDB(os.path.join(cfg.data_dir, "spot2plex.db"))
+    app.config["DB"] = db
+
+    def _spotify() -> SpotifyClient:
+        sp = SpotifyClient(cfg.spotify_client_id, cfg.spotify_client_secret,
+                           cfg.spotify_redirect_uri)
+        tokens = db.get_spotify_tokens()
+        if tokens:
+            sp.access_token = tokens.get("access_token")
+            sp.refresh_token = tokens.get("refresh_token")
+        return sp
+
+    @app.route("/")
+    def index():
+        tokens = db.get_spotify_tokens()
+        connected = bool(tokens and tokens.get("access_token"))
+        playlists = db.get_playlists()
+        stats = db.get_stats()
+        return render_template("index.html",
+                               connected=connected,
+                               playlists=playlists,
+                               stats=stats,
+                               sync_status=_sync_status,
+                               has_spotify=bool(cfg.spotify_client_id))
+
+    @app.route("/connect")
+    def connect():
+        sp = _spotify()
+        state = secrets.token_urlsafe(16)
+        session["oauth_state"] = state
+        return redirect(sp.get_auth_url(state))
+
+    @app.route("/callback")
+    def callback():
+        code = request.args.get("code")
+        if not code:
+            flash("Spotify authorization failed.", "error")
+            return redirect(url_for("index"))
+        sp = _spotify()
+        try:
+            data = sp.exchange_code(code)
+            db.save_spotify_tokens(data["access_token"],
+                                   data.get("refresh_token", ""))
+            flash("Connected to Spotify!", "success")
+        except Exception as e:
+            flash(f"Spotify error: {e}", "error")
+        return redirect(url_for("index"))
+
+    @app.route("/disconnect")
+    def disconnect():
+        db.clear_spotify_tokens()
+        flash("Disconnected from Spotify.", "success")
+        return redirect(url_for("index"))
+
+    @app.route("/import-playlist", methods=["POST"])
+    def import_playlist():
+        url = request.form.get("playlist_url", "").strip()
+        if not url:
+            flash("Enter a Spotify playlist URL.", "error")
+            return redirect(url_for("index"))
+
+        sp = _spotify()
+        if not sp.access_token:
+            flash("Connect to Spotify first.", "error")
+            return redirect(url_for("index"))
+
+        pid = sp.parse_playlist_id(url)
+        if not pid:
+            flash("Could not parse playlist URL.", "error")
+            return redirect(url_for("index"))
+
+        try:
+            info = sp.get_playlist_info(pid)
+            tracks = sp.get_playlist_tracks(pid)
+        except Exception as e:
+            flash(f"Spotify API error: {e}", "error")
+            return redirect(url_for("index"))
+
+        name = info.get("name", "Unknown Playlist")
+        new = 0
+        for t in tracks:
+            if not db.is_track_known(t["spotify_uri"]):
+                db.add_track(t["spotify_uri"], t["artist"], t["name"],
+                             t["album"], t.get("isrc", ""))
+                new += 1
+
+        db.upsert_playlist(pid, name, len(tracks))
+        flash(f"Imported \"{name}\" — {len(tracks)} tracks ({new} new).", "success")
+        return redirect(url_for("index"))
+
+    @app.route("/import-csv", methods=["POST"])
+    def import_csv():
+        f = request.files.get("csv_file")
+        if not f or not f.filename:
+            flash("Select a CSV file.", "error")
+            return redirect(url_for("index"))
+
+        tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".csv",
+                                          dir=cfg.data_dir)
+        f.save(tmp.name)
+        tmp.close()
+        try:
+            tracks = parse_csv(tmp.name)
+        except Exception as e:
+            flash(f"CSV parse error: {e}", "error")
+            return redirect(url_for("index"))
+        finally:
+            os.unlink(tmp.name)
+
+        if not tracks:
+            flash("No tracks found in CSV.", "error")
+            return redirect(url_for("index"))
+
+        name = Path(f.filename).stem
+        new = 0
+        for t in tracks:
+            if not db.is_track_known(t.spotify_uri):
+                db.add_track(t.spotify_uri, t.artist, t.name, t.album, t.isrc)
+                new += 1
+
+        db.upsert_playlist(f"csv_{name}", name, len(tracks))
+        flash(f"Imported \"{name}\" — {len(tracks)} tracks ({new} new).", "success")
+        return redirect(url_for("index"))
+
+    @app.route("/browse")
+    def browse_playlists():
+        sp = _spotify()
+        if not sp.access_token:
+            flash("Connect to Spotify first.", "error")
+            return redirect(url_for("index"))
+        try:
+            playlists = sp.get_user_playlists()
+        except Exception as e:
+            flash(f"Spotify error: {e}", "error")
+            return redirect(url_for("index"))
+        return render_template("browse.html", playlists=playlists)
+
+    @app.route("/import-browse/<playlist_id>")
+    def import_browse(playlist_id):
+        sp = _spotify()
+        if not sp.access_token:
+            flash("Connect to Spotify first.", "error")
+            return redirect(url_for("index"))
+        try:
+            info = sp.get_playlist_info(playlist_id)
+            tracks = sp.get_playlist_tracks(playlist_id)
+        except Exception as e:
+            flash(f"Spotify error: {e}", "error")
+            return redirect(url_for("browse_playlists"))
+
+        name = info.get("name", "Unknown Playlist")
+        new = 0
+        for t in tracks:
+            if not db.is_track_known(t["spotify_uri"]):
+                db.add_track(t["spotify_uri"], t["artist"], t["name"],
+                             t["album"], t.get("isrc", ""))
+                new += 1
+        db.upsert_playlist(playlist_id, name, len(tracks))
+        flash(f"Imported \"{name}\" — {len(tracks)} tracks ({new} new).", "success")
+        return redirect(url_for("index"))
+
+    @app.route("/sync", methods=["POST"])
+    def start_sync():
+        if _sync_status["running"]:
+            flash("Sync already running.", "error")
+            return redirect(url_for("index"))
+        t = threading.Thread(target=_run_sync, args=(cfg, db), daemon=True)
+        t.start()
+        flash("Sync started.", "success")
+        return redirect(url_for("index"))
+
+    @app.route("/sync-status")
+    def sync_status_json():
+        return jsonify(_sync_status)
+
+    @app.route("/delete-playlist/<playlist_id>", methods=["POST"])
+    def delete_playlist(playlist_id):
+        db.delete_playlist(playlist_id)
+        flash("Playlist removed.", "success")
+        return redirect(url_for("index"))
+
+    return app
+
+
+def _log(msg: str):
+    _sync_status["message"] = msg
+    _sync_status["log"].append(msg)
+    if len(_sync_status["log"]) > 200:
+        _sync_status["log"] = _sync_status["log"][-100:]
+    print(msg)
+
+
+def _run_sync(cfg: Config, db: TrackDB):
+    with _sync_lock:
+        _sync_status["running"] = True
+        _sync_status["log"] = []
+        _sync_status["message"] = "Starting sync ..."
+
+    try:
+        prowlarr = ProwlarrClient(cfg.prowlarr_url, cfg.prowlarr_api_key)
+        torbox = TorboxClient(cfg.torbox_api_key)
+
+        pending = db.conn.execute(
+            "SELECT * FROM tracks WHERE status='pending'"
+        ).fetchall()
+        pending = [dict(r) for r in pending]
+
+        if not pending:
+            _log("Nothing to sync — all tracks are downloaded or submitted.")
+            _check_and_download(db, torbox, cfg)
+            return
+
+        _log(f"Processing {len(pending)} pending tracks ...")
+
+        albums: dict[tuple, list] = {}
+        for t in pending:
+            key = (t["artist"], t["album"])
+            albums.setdefault(key, []).append(t)
+
+        _log(f"Grouped into {len(albums)} albums.")
+        submitted = []
+
+        for (artist, album), tracks in albums.items():
+            status = db.get_album_status(artist, album)
+            if status in ("submitted", "downloading", "done"):
+                if status in ("submitted", "downloading"):
+                    submitted.append((artist, album))
+                continue
+
+            _log(f"Searching: {artist} — {album}")
+            try:
+                result = prowlarr.search_album(artist, album, cfg.quality)
+            except Exception as e:
+                _log(f"  Search error: {e}")
+                continue
+
+            if not result:
+                _log(f"  No results found")
+                db.upsert_album(artist, album, status="not_found")
+                continue
+
+            _log(f"  Found: {result.title} ({result.seeders} seeds, "
+                 f"{result.size // 1_000_000}MB)")
+
+            magnet = result.magnet_url
+            try:
+                if not magnet and result.download_url:
+                    resp = prowlarr.session.get(result.download_url)
+                    resp.raise_for_status()
+                    data = torbox.add_torrent_file(resp.content)
+                else:
+                    data = torbox.add_magnet(magnet)
+            except Exception as e:
+                _log(f"  TorBox error: {e}")
+                db.upsert_album(artist, album, status="error")
+                continue
+
+            torbox_id = data.get("torrent_id") or data.get("id")
+            _log(f"  Submitted to TorBox (id={torbox_id})")
+            db.upsert_album(artist, album, status="submitted",
+                            torbox_id=torbox_id, magnet=magnet or "torrent_file")
+            submitted.append((artist, album))
+            time.sleep(1)
+
+        if submitted:
+            _log(f"\nWaiting for {len(submitted)} albums on TorBox ...")
+            _wait_and_download(db, torbox, cfg, submitted)
+        else:
+            _check_and_download(db, torbox, cfg)
+
+        _log("Sync complete.")
+
+    except Exception as e:
+        _log(f"Sync failed: {e}")
+    finally:
+        _sync_status["running"] = False
+
+
+def _wait_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config,
+                       albums: list[tuple[str, str]], timeout: int = 1800):
+    deadline = time.time() + timeout
+    pending = {a: True for a in albums}
+
+    while pending and time.time() < deadline:
+        for (artist, album) in list(pending):
+            row = db.conn.execute(
+                "SELECT torbox_id FROM albums WHERE artist=? AND album=?",
+                (artist, album),
+            ).fetchone()
+            if not row or not row["torbox_id"]:
+                del pending[(artist, album)]
+                continue
+            tid = row["torbox_id"]
+            try:
+                info = torbox.get_torrent(tid)
+            except Exception as e:
+                _log(f"  Error checking {artist} — {album}: {e}")
+                continue
+
+            state = (info.get("download_state") or "").lower()
+            if state in ("completed", "done", "uploading", "seeding"):
+                _log(f"  Ready: {artist} — {album}")
+                _download_album(db, torbox, cfg, artist, album, info)
+                del pending[(artist, album)]
+            elif state in ("error", "failed", "dead"):
+                _log(f"  Failed: {artist} — {album} ({state})")
+                db.upsert_album(artist, album, status="error")
+                del pending[(artist, album)]
+            else:
+                progress = info.get("progress", 0)
+                _log(f"  {artist} — {album}: {state} ({progress:.0%})")
+
+        if pending:
+            time.sleep(30)
+
+    if pending:
+        _log(f"{len(pending)} albums still downloading — sync again later.")
+
+
+def _check_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config):
+    pending = db.get_pending_albums()
+    if not pending:
+        return
+    _log(f"Checking {len(pending)} pending albums on TorBox ...")
+    for row in pending:
+        tid = row.get("torbox_id")
+        if not tid:
+            continue
+        try:
+            info = torbox.get_torrent(tid)
+        except Exception:
+            continue
+        state = (info.get("download_state") or "").lower()
+        if state in ("completed", "done", "uploading", "seeding"):
+            _log(f"  Downloading: {row['artist']} — {row['album']}")
+            _download_album(db, torbox, cfg, row["artist"], row["album"], info)
+
+
+def _download_album(db: TrackDB, torbox: TorboxClient, cfg: Config,
+                    artist: str, album: str, torrent_info: dict):
+    tid = torrent_info.get("id")
+    audio = torbox.audio_files(torrent_info)
+    if not audio:
+        _log(f"    No audio files in torrent")
+        db.upsert_album(artist, album, status="done")
+        return
+
+    db.upsert_album(artist, album, status="downloading")
+    tmpdir = tempfile.mkdtemp(prefix="spot2plex_")
+
+    for f in audio:
+        fid = f.get("id", 0)
+        fname = Path(f.get("short_name") or f.get("name", "unknown")).name
+        dest = os.path.join(tmpdir, fname)
+        try:
+            url = torbox.get_download_link(tid, fid)
+            _log(f"    Downloading {fname}")
+            torbox.download_file(url, dest)
+            final = organize_file(dest, cfg.music_dir,
+                                  fallback_artist=artist, fallback_album=album)
+            _log(f"    -> {final}")
+        except Exception as e:
+            _log(f"    Failed: {fname}: {e}")
+
+    for t in db.get_pending_tracks(artist, album):
+        db.mark_track_downloaded(t["spotify_uri"], "")
+    db.upsert_album(artist, album, status="done")
+
+    try:
+        for leftover in Path(tmpdir).iterdir():
+            leftover.unlink()
+        Path(tmpdir).rmdir()
+    except OSError:
+        pass
+
+    _log(f"  Done: {artist} — {album}")
