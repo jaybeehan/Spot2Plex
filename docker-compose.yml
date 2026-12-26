@@ -15,7 +15,7 @@ services:
       - net.ipv6.conf.all.disable_ipv6=1
     ports:
       - "9696:9696"   # Prowlarr web UI
-      - "5000:5000"   # Spot2Plex web UI
+      - "5055:5000"   # Spot2Plex web UI
     healthcheck:
       test: ["CMD", "curl", "-sf", "https://api.torbox.app/"]
       interval: 30s
