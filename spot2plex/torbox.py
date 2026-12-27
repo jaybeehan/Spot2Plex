@@ -37,6 +37,8 @@ class TorboxClient:
             raise TorboxError(f"non-JSON response: {resp.text[:200]}")
         if not resp.ok or not body.get("success"):
             detail = body.get("detail") or body.get("error") or resp.text[:200]
+            if "already" in str(detail).lower():
+                return body.get("data") or {"already_queued": True}
             raise TorboxError(f"{resp.status_code}: {detail}")
         return body.get("data")
 

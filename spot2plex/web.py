@@ -370,8 +370,12 @@ def _run_sync(cfg: Config, db: TrackDB):
                 db.upsert_album(artist, album, status="error")
                 continue
 
-            torbox_id = data.get("torrent_id") or data.get("id")
-            _log(f"  Submitted to TorBox (id={torbox_id})")
+            torbox_id = (data.get("torrent_id") or data.get("id")
+                         or data.get("torrent_db_id"))
+            if data.get("already_queued"):
+                _log(f"  Already in TorBox")
+            else:
+                _log(f"  Submitted to TorBox (id={torbox_id})")
             db.upsert_album(artist, album, status="submitted",
                             torbox_id=torbox_id, magnet=magnet or "torrent_file")
             submitted.append((artist, album))
