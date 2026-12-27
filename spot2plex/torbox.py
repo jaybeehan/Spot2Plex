@@ -30,10 +30,14 @@ class TorboxClient:
 
     def _post(self, path: str, **kwargs) -> dict:
         resp = self.session.post(f"{BASE}{path}", **kwargs)
-        resp.raise_for_status()
-        body = resp.json()
-        if not body.get("success"):
-            raise TorboxError(body.get("detail", "unknown error"))
+        try:
+            body = resp.json()
+        except Exception:
+            resp.raise_for_status()
+            raise TorboxError(f"non-JSON response: {resp.text[:200]}")
+        if not resp.ok or not body.get("success"):
+            detail = body.get("detail") or body.get("error") or resp.text[:200]
+            raise TorboxError(f"{resp.status_code}: {detail}")
         return body.get("data")
 
     def add_magnet(self, magnet: str) -> dict:

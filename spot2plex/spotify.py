@@ -20,7 +20,7 @@ class SpotifyClient:
             "client_id": self.client_id,
             "response_type": "code",
             "redirect_uri": self.redirect_uri,
-            "scope": "playlist-read-private playlist-read-collaborative",
+            "scope": "playlist-read-private playlist-read-collaborative user-library-read",
         }
         if state:
             params["state"] = state
@@ -101,6 +101,32 @@ class SpotifyClient:
             if not data.get("next"):
                 break
             offset += 100
+        return tracks
+
+    def get_liked_songs(self) -> list[dict]:
+        tracks = []
+        offset = 0
+        while True:
+            data = self._get("/me/tracks", limit=50, offset=offset)
+            for item in data.get("items", []):
+                track = item.get("track")
+                if not track or track.get("type") != "track":
+                    continue
+                artists = "; ".join(a["name"] for a in track.get("artists", []))
+                album = track.get("album") or {}
+                album_artists = "; ".join(
+                    a["name"] for a in album.get("artists", []))
+                tracks.append({
+                    "spotify_uri": track.get("uri", ""),
+                    "name": track.get("name", ""),
+                    "artist": artists,
+                    "album": album.get("name", "Unknown Album"),
+                    "album_artist": album_artists or artists,
+                    "isrc": (track.get("external_ids") or {}).get("isrc", ""),
+                })
+            if not data.get("next"):
+                break
+            offset += 50
         return tracks
 
     def get_user_playlists(self) -> list[dict]:

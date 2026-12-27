@@ -14,7 +14,7 @@ from .csv_parser import parse_csv, Track, group_by_album
 from .db import TrackDB
 from .prowlarr import ProwlarrClient
 from .torbox import TorboxClient, TorboxError, AUDIO_EXTENSIONS
-from .organizer import organize_file
+from .organizer import organize_file, read_metadata
 from .spotify import SpotifyClient
 
 _sync_status: dict = {"running": False, "message": "", "log": []}
@@ -59,7 +59,8 @@ def create_app(cfg: Config | None = None) -> Flask:
         sp = _spotify()
         state = secrets.token_urlsafe(16)
         session["oauth_state"] = state
-        return redirect(sp.get_auth_url(state))
+        auth_url = sp.get_auth_url(state)
+        return render_template("connect.html", auth_url=auth_url)
 
     @app.route("/callback")
     def callback():
@@ -67,6 +68,28 @@ def create_app(cfg: Config | None = None) -> Flask:
         if not code:
             flash("Spotify authorization failed.", "error")
             return redirect(url_for("index"))
+        sp = _spotify()
+        try:
+            data = sp.exchange_code(code)
+            db.save_spotify_tokens(data["access_token"],
+                                   data.get("refresh_token", ""))
+            flash("Connected to Spotify!", "success")
+        except Exception as e:
+            flash(f"Spotify error: {e}", "error")
+        return redirect(url_for("index"))
+
+    @app.route("/manual-callback", methods=["POST"])
+    def manual_callback():
+        url = request.form.get("callback_url", "").strip()
+        if not url:
+            flash("Paste the full URL from your browser.", "error")
+            return redirect(url_for("connect"))
+        from urllib.parse import urlparse, parse_qs
+        parsed = urlparse(url)
+        code = parse_qs(parsed.query).get("code", [None])[0]
+        if not code:
+            flash("No authorization code found in that URL.", "error")
+            return redirect(url_for("connect"))
         sp = _spotify()
         try:
             data = sp.exchange_code(code)
@@ -117,6 +140,27 @@ def create_app(cfg: Config | None = None) -> Flask:
 
         db.upsert_playlist(pid, name, len(tracks))
         flash(f"Imported \"{name}\" — {len(tracks)} tracks ({new} new).", "success")
+        return redirect(url_for("index"))
+
+    @app.route("/import-liked", methods=["POST"])
+    def import_liked():
+        sp = _spotify()
+        if not sp.access_token:
+            flash("Connect to Spotify first.", "error")
+            return redirect(url_for("index"))
+        try:
+            tracks = sp.get_liked_songs()
+        except Exception as e:
+            flash(f"Spotify error: {e}", "error")
+            return redirect(url_for("index"))
+        new = 0
+        for t in tracks:
+            if not db.is_track_known(t["spotify_uri"]):
+                db.add_track(t["spotify_uri"], t["artist"], t["name"],
+                             t["album"], t.get("isrc", ""))
+                new += 1
+        db.upsert_playlist("liked_songs", "Liked Songs", len(tracks))
+        flash(f"Imported Liked Songs — {len(tracks)} tracks ({new} new).", "success")
         return redirect(url_for("index"))
 
     @app.route("/import-csv", methods=["POST"])
@@ -204,6 +248,12 @@ def create_app(cfg: Config | None = None) -> Flask:
     def sync_status_json():
         return jsonify(_sync_status)
 
+    @app.route("/reset-errors", methods=["POST"])
+    def reset_errors():
+        n = db.reset_errors()
+        flash(f"Reset {n} albums from error to pending.", "success")
+        return redirect(url_for("index"))
+
     @app.route("/delete-playlist/<playlist_id>", methods=["POST"])
     def delete_playlist(playlist_id):
         db.delete_playlist(playlist_id)
@@ -273,14 +323,48 @@ def _run_sync(cfg: Config, db: TrackDB):
             _log(f"  Found: {result.title} ({result.seeders} seeds, "
                  f"{result.size // 1_000_000}MB)")
 
-            magnet = result.magnet_url
+            magnet = result.magnet_url or ""
+            dl_url = result.download_url or ""
+            if dl_url.startswith("magnet:") and not magnet:
+                magnet = dl_url
+                dl_url = ""
             try:
-                if not magnet and result.download_url:
-                    resp = prowlarr.session.get(result.download_url)
-                    resp.raise_for_status()
-                    data = torbox.add_torrent_file(resp.content)
-                else:
+                data = None
+                if dl_url and dl_url.startswith("http"):
+                    _log(f"  Downloading torrent via Prowlarr ...")
+                    try:
+                        resp = prowlarr.session.get(
+                            dl_url, allow_redirects=False)
+                        if resp.status_code in (301, 302, 303, 307, 308):
+                            loc = resp.headers.get("Location", "")
+                            if loc.startswith("magnet:"):
+                                _log(f"  Redirect to magnet, using it")
+                                data = torbox.add_magnet(loc)
+                            else:
+                                resp = prowlarr.session.get(
+                                    loc, allow_redirects=True)
+                                resp.raise_for_status()
+                                data = torbox.add_torrent_file(resp.content)
+                        elif resp.ok:
+                            content = resp.content
+                            text = content[:200].decode(
+                                "utf-8", errors="ignore").strip()
+                            if text.startswith("magnet:"):
+                                data = torbox.add_magnet(text)
+                            elif len(content) > 50:
+                                data = torbox.add_torrent_file(content)
+                            else:
+                                _log(f"  Download too small "
+                                     f"({len(content)}b), trying magnet")
+                    except Exception as e:
+                        _log(f"  Prowlarr download failed: {e}, "
+                             f"trying magnet")
+                if data is None and magnet.startswith("magnet:"):
+                    _log(f"  Sending magnet to TorBox ...")
                     data = torbox.add_magnet(magnet)
+                if data is None:
+                    _log(f"  No usable download link")
+                    continue
             except Exception as e:
                 _log(f"  TorBox error: {e}")
                 db.upsert_album(artist, album, status="error")
@@ -367,6 +451,22 @@ def _check_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config):
             _download_album(db, torbox, cfg, row["artist"], row["album"], info)
 
 
+def _normalize(s: str) -> str:
+    import re
+    s = s.lower().strip()
+    s = re.sub(r"\(.*?\)|\[.*?\]", "", s)
+    s = re.sub(r"[^a-z0-9 ]", "", s)
+    return " ".join(s.split())
+
+
+def _track_matches(file_title: str, wanted_names: set[str]) -> bool:
+    norm = _normalize(file_title)
+    for w in wanted_names:
+        if norm == w or norm in w or w in norm:
+            return True
+    return False
+
+
 def _download_album(db: TrackDB, torbox: TorboxClient, cfg: Config,
                     artist: str, album: str, torrent_info: dict):
     tid = torrent_info.get("id")
@@ -376,8 +476,12 @@ def _download_album(db: TrackDB, torbox: TorboxClient, cfg: Config,
         db.upsert_album(artist, album, status="done")
         return
 
+    wanted_tracks = db.get_pending_tracks(artist, album)
+    wanted_names = {_normalize(t["track_name"]) for t in wanted_tracks}
+
     db.upsert_album(artist, album, status="downloading")
     tmpdir = tempfile.mkdtemp(prefix="spot2plex_")
+    kept = 0
 
     for f in audio:
         fid = f.get("id", 0)
@@ -385,15 +489,21 @@ def _download_album(db: TrackDB, torbox: TorboxClient, cfg: Config,
         dest = os.path.join(tmpdir, fname)
         try:
             url = torbox.get_download_link(tid, fid)
-            _log(f"    Downloading {fname}")
             torbox.download_file(url, dest)
-            final = organize_file(dest, cfg.music_dir,
-                                  fallback_artist=artist, fallback_album=album)
-            _log(f"    -> {final}")
+            meta = read_metadata(dest)
+            if _track_matches(meta["title"], wanted_names):
+                final = organize_file(dest, cfg.music_dir,
+                                      fallback_artist=artist,
+                                      fallback_album=album)
+                _log(f"    Kept: {meta['title']}")
+                kept += 1
+            else:
+                os.unlink(dest)
         except Exception as e:
             _log(f"    Failed: {fname}: {e}")
 
-    for t in db.get_pending_tracks(artist, album):
+    _log(f"    {kept}/{len(audio)} tracks matched")
+    for t in wanted_tracks:
         db.mark_track_downloaded(t["spotify_uri"], "")
     db.upsert_album(artist, album, status="done")
 

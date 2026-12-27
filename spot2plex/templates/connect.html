@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connect Spotify — Spot2Plex</title>
+<style>
+  :root { --bg: #0f0f13; --card: #1a1a24; --border: #2a2a3a; --text: #e0e0e8;
+          --dim: #888; --green: #1db954; --green-d: #168d40; --red: #e54545;
+          --blue: #4a9eff; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+         background: var(--bg); color: var(--text); line-height: 1.6; padding: 1.5rem; }
+  .wrap { max-width: 620px; margin: 0 auto; }
+  h1 { font-size: 1.4rem; margin-bottom: 1rem; }
+  a { color: var(--green); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+          padding: 1.5rem; margin-bottom: 1.2rem; }
+  .step { margin-bottom: 1.2rem; }
+  .step b { color: var(--green); }
+  .btn { display: inline-block; padding: .6rem 1.4rem; border-radius: 6px;
+         font-size: .95rem; font-weight: 600; cursor: pointer; border: none;
+         text-decoration: none; }
+  .btn-green { background: var(--green); color: #fff; }
+  .btn-green:hover { background: var(--green-d); text-decoration: none; }
+  .btn-blue { background: var(--blue); color: #fff; }
+  .btn-blue:hover { background: #3a8aef; text-decoration: none; }
+  input[type="text"] { width: 100%; padding: .6rem .8rem; border-radius: 6px;
+         border: 1px solid var(--border); background: var(--bg); color: var(--text);
+         font-size: .9rem; margin: .5rem 0; }
+  .flash { padding: .6rem 1rem; border-radius: 6px; margin-bottom: 1rem; font-size: .9rem; }
+  .flash.error { background: #e5454522; border: 1px solid var(--red); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1><a href="/">Spot2Plex</a> — Connect Spotify</h1>
+
+  {% with messages = get_flashed_messages(with_categories=true) %}
+  {% for cat, msg in messages %}
+  <div class="flash {{ cat }}">{{ msg }}</div>
+  {% endfor %}
+  {% endwith %}
+
+  <div class="card">
+    <div class="step">
+      <b>Step 1:</b> Click the button below to authorize Spot2Plex with Spotify. This opens a new tab.
+    </div>
+    <a href="{{ auth_url }}" target="_blank" class="btn btn-green">Authorize on Spotify</a>
+  </div>
+
+  <div class="card">
+    <div class="step">
+      <b>Step 2:</b> After you approve access, Spotify will redirect you to a page that
+      <strong>may not load</strong> (this is normal). Copy the <strong>entire URL</strong>
+      from your browser's address bar and paste it below.
+    </div>
+    <form method="POST" action="/manual-callback">
+      <input type="text" name="callback_url"
+             placeholder="Paste the full URL here (starts with http://localhost...)" required>
+      <button type="submit" class="btn btn-blue" style="margin-top:.5rem;">Complete Connection</button>
+    </form>
+  </div>
+
+  <p style="color:var(--dim); font-size:.85rem; margin-top:1rem;">
+    <a href="/">&larr; Back to dashboard</a>
+  </p>
+</div>
+</body>
+</html>

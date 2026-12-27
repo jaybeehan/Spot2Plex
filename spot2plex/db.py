@@ -6,7 +6,7 @@ class TrackDB:
     def __init__(self, db_path: str):
         self.db_path = db_path
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(db_path)
+        self.conn = sqlite3.connect(db_path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self._init_tables()
 
@@ -181,7 +181,9 @@ class TrackDB:
         ).fetchall()
         if not rows:
             return None
-        return {r["key"].replace("spotify_", ""): r["value"] for r in rows}
+        d = {r["key"]: r["value"] for r in rows}
+        return {"access_token": d.get("spotify_access", ""),
+                "refresh_token": d.get("spotify_refresh", "")}
 
     def clear_spotify_tokens(self):
         self.conn.execute("DELETE FROM kv WHERE key LIKE 'spotify_%'")
@@ -207,7 +209,18 @@ class TrackDB:
             "not_found": self.conn.execute(
                 "SELECT COUNT(*) c FROM albums WHERE status='not_found'"
             ).fetchone()["c"],
+            "errors": self.conn.execute(
+                "SELECT COUNT(*) c FROM albums WHERE status='error'"
+            ).fetchone()["c"],
         }
+
+    def reset_errors(self) -> int:
+        cur = self.conn.execute(
+            "UPDATE albums SET status='pending', updated_at=CURRENT_TIMESTAMP "
+            "WHERE status='error'"
+        )
+        self.conn.commit()
+        return cur.rowcount
 
     def close(self):
         self.conn.close()

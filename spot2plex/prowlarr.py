@@ -48,6 +48,9 @@ class ProwlarrClient:
         for item in resp.json():
             magnet = item.get("magnetUrl") or ""
             download = item.get("downloadUrl") or ""
+            if download.startswith("magnet:") and not magnet:
+                magnet = download
+                download = ""
             if not magnet and not download:
                 continue
             results.append(SearchResult(
@@ -64,8 +67,14 @@ class ProwlarrClient:
 
     def search_album(self, artist: str, album: str,
                      quality: str = "any") -> SearchResult | None:
+        import re
         query = f"{artist} {album}"
         results = self.search(query)
+        if not results:
+            clean = re.sub(
+                r"\s*[\(\[].*?[\)\]]", "", album).strip()
+            if clean and clean != album:
+                results = self.search(f"{artist} {clean}")
         if not results:
             results = self.search(album)
         if not results:
