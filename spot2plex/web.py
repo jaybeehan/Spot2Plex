@@ -486,19 +486,20 @@ def _download_album(db: TrackDB, torbox: TorboxClient, cfg: Config,
     for f in audio:
         fid = f.get("id", 0)
         fname = Path(f.get("short_name") or f.get("name", "unknown")).name
+        fname_stem = Path(fname).stem
+        if not _track_matches(fname_stem, wanted_names):
+            _log(f"    Skip: {fname_stem}")
+            continue
         dest = os.path.join(tmpdir, fname)
         try:
             url = torbox.get_download_link(tid, fid)
+            _log(f"    Downloading: {fname_stem}")
             torbox.download_file(url, dest)
-            meta = read_metadata(dest)
-            if _track_matches(meta["title"], wanted_names):
-                final = organize_file(dest, cfg.music_dir,
-                                      fallback_artist=artist,
-                                      fallback_album=album)
-                _log(f"    Kept: {meta['title']}")
-                kept += 1
-            else:
-                os.unlink(dest)
+            final = organize_file(dest, cfg.music_dir,
+                                  fallback_artist=artist,
+                                  fallback_album=album)
+            _log(f"    Kept: {fname_stem}")
+            kept += 1
         except Exception as e:
             _log(f"    Failed: {fname}: {e}")
 
