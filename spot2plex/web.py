@@ -272,6 +272,17 @@ def create_app(cfg: Config | None = None) -> Flask:
         flash("Playlist removed.", "success")
         return redirect(url_for("index"))
 
+    sync_interval = int(os.environ.get("SYNC_INTERVAL", "3600"))
+    if sync_interval > 0:
+        def _auto_sync():
+            time.sleep(60)
+            while True:
+                if not _sync_status["running"]:
+                    _run_sync(cfg, db)
+                time.sleep(sync_interval)
+        t = threading.Thread(target=_auto_sync, daemon=True)
+        t.start()
+
     return app
 
 
