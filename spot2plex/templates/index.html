@@ -139,6 +139,17 @@
     </form>
   </div>
 
+  <!-- TorBox Progress -->
+  <div class="card" id="torbox-card" style="display:none;">
+    <h3>TorBox Progress</h3>
+    <div style="display:flex;gap:1rem;margin-bottom:.8rem;flex-wrap:wrap;">
+      <span style="color:var(--green)"><span id="tb-ready">0</span> ready</span>
+      <span style="color:var(--blue)"><span id="tb-downloading">0</span> downloading</span>
+      <span style="color:var(--red)"><span id="tb-stalled">0</span> stalled</span>
+    </div>
+    <div id="tb-details" class="log" style="max-height:180px;"></div>
+  </div>
+
   <!-- Sync -->
   <div class="card">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:.8rem;">
@@ -193,5 +204,25 @@ var el = document.getElementById('log');
 if (el) el.scrollTop = el.scrollHeight;
 </script>
 {% endif %}
+<script>
+(function(){
+  fetch('/torbox-status').then(r=>r.json()).then(function(d){
+    if(!d.total) return;
+    document.getElementById('torbox-card').style.display='';
+    document.getElementById('tb-ready').textContent=d.ready;
+    document.getElementById('tb-downloading').textContent=d.downloading;
+    document.getElementById('tb-stalled').textContent=d.stalled;
+    var el=document.getElementById('tb-details');
+    var lines=[];
+    (d.details||[]).forEach(function(t){
+      var pct=Math.round((t.progress||0)*100);
+      var icon=t.state==='ready'?'✓':t.state==='stalled'?'✗':'↓';
+      var s=t.seeds?' ('+t.seeds+' seeds)':'';
+      lines.push(icon+' '+t.name+': '+pct+'%'+s);
+    });
+    el.textContent=lines.join('\n');
+  }).catch(function(){});
+})();
+</script>
 </body>
 </html>

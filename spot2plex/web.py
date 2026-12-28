@@ -18,6 +18,8 @@ from .organizer import organize_file, read_metadata
 from .spotify import SpotifyClient
 
 _sync_status: dict = {"running": False, "message": "", "log": []}
+_torbox_status: dict = {"ready": 0, "downloading": 0, "stalled": 0,
+                        "total": 0, "details": []}
 _sync_lock = threading.Lock()
 
 
@@ -247,6 +249,10 @@ def create_app(cfg: Config | None = None) -> Flask:
     @app.route("/sync-status")
     def sync_status_json():
         return jsonify(_sync_status)
+
+    @app.route("/torbox-status")
+    def torbox_status_json():
+        return jsonify(_torbox_status)
 
     @app.route("/reset-errors", methods=["POST"])
     def reset_errors():
@@ -496,6 +502,11 @@ def _check_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config):
     except Exception:
         pass
 
+    ready = 0
+    downloading = 0
+    stalled = 0
+    details = []
+
     for row in pending:
         tid = row.get("torbox_id")
         if not tid and torrent_list:
@@ -514,10 +525,29 @@ def _check_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config):
         except Exception:
             continue
         state = (info.get("download_state") or "").lower()
+        progress = info.get("progress", 0)
+        seeds = info.get("seeds", 0)
+        label = f"{row['artist']} — {row['album']}"
+
         if state in ("completed", "done", "uploading", "seeding",
                       "cached"):
-            _log(f"  Downloading: {row['artist']} — {row['album']}")
+            ready += 1
+            details.append({"name": label, "state": "ready",
+                            "progress": 1.0})
+            _log(f"  Downloading: {label}")
             _download_album(db, torbox, cfg, row["artist"], row["album"], info)
+        elif progress < 0.01 and seeds == 0:
+            stalled += 1
+            details.append({"name": label, "state": "stalled",
+                            "progress": progress})
+        else:
+            downloading += 1
+            details.append({"name": label, "state": "downloading",
+                            "progress": progress, "seeds": seeds})
+
+    _torbox_status.update(ready=ready, downloading=downloading,
+                          stalled=stalled, total=len(pending),
+                          details=details)
 
 
 def _retry_stalled(db: TrackDB, torbox: TorboxClient,
