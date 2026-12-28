@@ -33,8 +33,23 @@ services:
       - ./config/prowlarr:/config
     restart: unless-stopped
 
+  watchtower:
+    image: containrrr/watchtower
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      - TZ=${TZ:-America/Denver}
+      - WATCHTOWER_CLEANUP=true
+      - WATCHTOWER_POLL_INTERVAL=300
+      - WATCHTOWER_SCOPE=spot2plex
+    labels:
+      - "com.centurylinklabs.watchtower.scope=spot2plex"
+    restart: unless-stopped
+
   spot2plex:
     image: ghcr.io/jaybeehan/spot2plex:latest
+    labels:
+      - "com.centurylinklabs.watchtower.scope=spot2plex"
     network_mode: service:gluetun
     depends_on:
       gluetun:
