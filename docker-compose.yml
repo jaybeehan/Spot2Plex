@@ -11,20 +11,18 @@ services:
       - OPENVPN_USER=${NORDVPN_USER}
       - OPENVPN_PASSWORD=${NORDVPN_PASS}
       - SERVER_COUNTRIES=${NORDVPN_COUNTRY:-United States}
+      - FIREWALL_OUTBOUND_SUBNETS=192.168.0.0/24
       - TZ=${TZ:-America/Denver}
     sysctls:
       - net.ipv6.conf.all.disable_ipv6=1
     ports:
-      - "9797:9696"   # Prowlarr web UI
       - "5155:5000"   # Spot2Plex web UI
     restart: unless-stopped
 
   prowlarr:
     image: lscr.io/linuxserver/prowlarr:latest
-    network_mode: service:gluetun
-    depends_on:
-      gluetun:
-        condition: service_healthy
+    ports:
+      - "9797:9696"
     environment:
       - PUID=${PUID:-1000}
       - PGID=${PGID:-1000}
@@ -56,7 +54,7 @@ services:
         condition: service_healthy
     environment:
       - TORBOX_API_KEY=${TORBOX_API_KEY}
-      - PROWLARR_URL=http://localhost:9696
+      - PROWLARR_URL=http://192.168.0.122:9797
       - PROWLARR_API_KEY=${PROWLARR_API_KEY}
       - MUSIC_DIR=/Liked
       - DATA_DIR=/app/data
