@@ -400,16 +400,34 @@ def _wait_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config,
     deadline = time.time() + timeout
     pending = {a: True for a in albums}
 
+    torrent_list = None
+    try:
+        torrent_list = torbox.list_torrents()
+    except Exception as e:
+        _log(f"  Could not list TorBox torrents: {e}")
+
     while pending and time.time() < deadline:
         for (artist, album) in list(pending):
             row = db.conn.execute(
                 "SELECT torbox_id FROM albums WHERE artist=? AND album=?",
                 (artist, album),
             ).fetchone()
-            if not row or not row["torbox_id"]:
+            tid = row["torbox_id"] if row and row["torbox_id"] else None
+
+            if not tid and torrent_list:
+                needle = _normalize(f"{artist} {album}")
+                for t in torrent_list:
+                    tname = _normalize(t.get("name", ""))
+                    if needle in tname or tname in needle:
+                        tid = t.get("id")
+                        db.upsert_album(artist, album, torbox_id=tid)
+                        _log(f"  Matched TorBox torrent for {artist} — {album} (id={tid})")
+                        break
+
+            if not tid:
                 del pending[(artist, album)]
                 continue
-            tid = row["torbox_id"]
+
             try:
                 info = torbox.get_torrent(tid)
             except Exception as e:
@@ -417,7 +435,8 @@ def _wait_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config,
                 continue
 
             state = (info.get("download_state") or "").lower()
-            if state in ("completed", "done", "uploading", "seeding"):
+            if state in ("completed", "done", "uploading", "seeding",
+                         "cached"):
                 _log(f"  Ready: {artist} — {album}")
                 _download_album(db, torbox, cfg, artist, album, info)
                 del pending[(artist, album)]
@@ -441,8 +460,24 @@ def _check_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config):
     if not pending:
         return
     _log(f"Checking {len(pending)} pending albums on TorBox ...")
+
+    torrent_list = None
+    try:
+        torrent_list = torbox.list_torrents()
+    except Exception:
+        pass
+
     for row in pending:
         tid = row.get("torbox_id")
+        if not tid and torrent_list:
+            needle = _normalize(f"{row['artist']} {row['album']}")
+            for t in torrent_list:
+                tname = _normalize(t.get("name", ""))
+                if needle in tname or tname in needle:
+                    tid = t.get("id")
+                    db.upsert_album(row["artist"], row["album"],
+                                    torbox_id=tid)
+                    break
         if not tid:
             continue
         try:
@@ -450,7 +485,8 @@ def _check_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config):
         except Exception:
             continue
         state = (info.get("download_state") or "").lower()
-        if state in ("completed", "done", "uploading", "seeding"):
+        if state in ("completed", "done", "uploading", "seeding",
+                      "cached"):
             _log(f"  Downloading: {row['artist']} — {row['album']}")
             _download_album(db, torbox, cfg, row["artist"], row["album"], info)
 

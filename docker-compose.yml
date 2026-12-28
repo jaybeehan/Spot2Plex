@@ -17,6 +17,18 @@ services:
     ports:
       - "9797:9696"   # Prowlarr web UI
       - "5155:5000"   # Spot2Plex web UI
+      - "8191:8191"   # FlareSolverr
+    restart: unless-stopped
+
+  flaresolverr:
+    image: ghcr.io/flaresolverr/flaresolverr:latest
+    network_mode: service:gluetun
+    depends_on:
+      gluetun:
+        condition: service_healthy
+    environment:
+      - LOG_LEVEL=info
+      - TZ=${TZ:-America/Denver}
     restart: unless-stopped
 
   prowlarr:
