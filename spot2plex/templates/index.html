@@ -56,6 +56,15 @@
   .log { max-height: 250px; overflow-y: auto; font-family: monospace; font-size: .8rem;
          color: var(--dim); margin-top: .6rem; white-space: pre-wrap; }
   .connect-bar { display: flex; justify-content: space-between; align-items: center; }
+  .tb-item { margin-bottom:.6rem; }
+  .tb-item .tb-name { font-size:.82rem; margin-bottom:.25rem; display:flex; justify-content:space-between; }
+  .tb-item .tb-name span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:70%; }
+  .tb-item .tb-name .tb-meta { color:var(--dim); font-size:.75rem; white-space:nowrap; }
+  .tb-bar { height:6px; background:var(--bg); border-radius:3px; overflow:hidden; }
+  .tb-bar-fill { height:100%; border-radius:3px; transition:width .3s; }
+  .tb-bar-fill.ready { background:var(--green); }
+  .tb-bar-fill.downloading { background:var(--blue); }
+  .tb-bar-fill.stalled { background:var(--red); }
 </style>
 </head>
 <body>
@@ -139,15 +148,17 @@
     </form>
   </div>
 
-  <!-- TorBox Progress -->
+  <!-- TorBox -->
   <div class="card" id="torbox-card" style="display:none;">
-    <h3>TorBox Progress</h3>
-    <div style="display:flex;gap:1rem;margin-bottom:.8rem;flex-wrap:wrap;">
-      <span style="color:var(--green)"><span id="tb-ready">0</span> ready</span>
-      <span style="color:var(--blue)"><span id="tb-downloading">0</span> downloading</span>
-      <span style="color:var(--red)"><span id="tb-stalled">0</span> stalled</span>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.8rem;">
+      <h3 style="margin:0">TorBox</h3>
+      <div style="display:flex;gap:1rem;font-size:.85rem;">
+        <span style="color:var(--green)" id="tb-ready-label"></span>
+        <span style="color:var(--blue)" id="tb-dl-label"></span>
+        <span style="color:var(--red)" id="tb-stall-label"></span>
+      </div>
     </div>
-    <div id="tb-details" class="log" style="max-height:180px;"></div>
+    <div id="tb-items" style="max-height:350px;overflow-y:auto;"></div>
   </div>
 
   <!-- Sync -->
@@ -206,21 +217,34 @@ if (el) el.scrollTop = el.scrollHeight;
 {% endif %}
 <script>
 (function(){
-  fetch('/torbox-status').then(r=>r.json()).then(function(d){
+  fetch('/torbox-status').then(function(r){return r.json()}).then(function(d){
     if(!d.total) return;
     document.getElementById('torbox-card').style.display='';
-    document.getElementById('tb-ready').textContent=d.ready;
-    document.getElementById('tb-downloading').textContent=d.downloading;
-    document.getElementById('tb-stalled').textContent=d.stalled;
-    var el=document.getElementById('tb-details');
-    var lines=[];
-    (d.details||[]).forEach(function(t){
-      var pct=Math.round((t.progress||0)*100);
-      var icon=t.state==='ready'?'✓':t.state==='stalled'?'✗':'↓';
-      var s=t.seeds?' ('+t.seeds+' seeds)':'';
-      lines.push(icon+' '+t.name+': '+pct+'%'+s);
+    var rl=document.getElementById('tb-ready-label');
+    var dl=document.getElementById('tb-dl-label');
+    var sl=document.getElementById('tb-stall-label');
+    if(d.ready) rl.textContent=d.ready+' ready';
+    if(d.downloading) dl.textContent=d.downloading+' downloading';
+    if(d.stalled) sl.textContent=d.stalled+' stalled';
+    var el=document.getElementById('tb-items');
+    var html='';
+    var items=(d.details||[]).sort(function(a,b){
+      var o={stalled:0,downloading:1,ready:2};
+      if(o[a.state]!==o[b.state]) return o[a.state]-o[b.state];
+      return (a.progress||0)-(b.progress||0);
     });
-    el.textContent=lines.join('\n');
+    items.forEach(function(t){
+      var pct=Math.round((t.progress||0)*100);
+      var meta=pct+'%';
+      if(t.seeds) meta+=', '+t.seeds+' seeds';
+      if(t.state==='stalled') meta='no seeds';
+      if(t.state==='ready') meta='ready';
+      html+='<div class="tb-item">';
+      html+='<div class="tb-name"><span>'+t.name+'</span><span class="tb-meta">'+meta+'</span></div>';
+      html+='<div class="tb-bar"><div class="tb-bar-fill '+t.state+'" style="width:'+Math.max(pct,2)+'%"></div></div>';
+      html+='</div>';
+    });
+    el.innerHTML=html;
   }).catch(function(){});
 })();
 </script>
