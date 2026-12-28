@@ -31,6 +31,29 @@ services:
       - ./config/prowlarr:/config
     restart: unless-stopped
 
+  flaresolverr:
+    image: ghcr.io/flaresolverr/flaresolverr:latest
+    environment:
+      - LOG_LEVEL=info
+      - TZ=${TZ:-America/Denver}
+    restart: unless-stopped
+
+  rutracker-proxy:
+    image: ghcr.io/zxibizz/prowlarr_rutracker_proxy:main
+    depends_on:
+      - flaresolverr
+    environment:
+      - PROXY_PORT=8790
+      - RUTRACKER_USERNAME=${RUTRACKER_USERNAME}
+      - RUTRACKER_PASSWORD=${RUTRACKER_PASSWORD}
+      - FLARESOLVERR_URL=http://flaresolverr:8191
+      - TZ=${TZ:-America/Denver}
+    volumes:
+      - ./data/rutracker:/data
+    ports:
+      - "8790:8790"
+    restart: unless-stopped
+
   watchtower:
     image: containrrr/watchtower
     volumes:
