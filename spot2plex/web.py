@@ -336,7 +336,7 @@ def _run_sync(cfg: Config, db: TrackDB):
                 if status in ("submitted", "downloading"):
                     submitted.append((artist, album))
                 continue
-            if status == "not_found":
+            if status in ("not_found", "no_link"):
                 continue
 
             track_names = [t["track_name"] for t in tracks]
@@ -402,7 +402,7 @@ def _run_sync(cfg: Config, db: TrackDB):
 
             if data is None:
                 _log(f"  No usable download link from any result")
-                db.upsert_album(artist, album, status="not_found")
+                db.upsert_album(artist, album, status="no_link")
                 continue
 
             torbox_id = (data.get("torrent_id") or data.get("id")
@@ -553,7 +553,8 @@ def _check_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config):
 
 def _retry_stalled(db: TrackDB, torbox: TorboxClient,
                    prowlarr: ProwlarrClient, cfg: Config):
-    stall_hours = int(os.environ.get("STALL_HOURS", "6"))
+    stall_hours = int(os.environ.get("STALL_HOURS", "24"))
+    max_retry = int(os.environ.get("STALL_MAX_RETRY", "20"))
     rows = db.conn.execute(
         "SELECT * FROM albums WHERE status IN ('submitted','downloading') "
         "AND updated_at < datetime('now', ?)",
@@ -562,8 +563,11 @@ def _retry_stalled(db: TrackDB, torbox: TorboxClient,
     if not rows:
         return
 
-    _log(f"\nRetrying {len(rows)} stalled albums (>{stall_hours}h) ...")
+    _log(f"\nRetrying up to {max_retry} of {len(rows)} stalled albums (>{stall_hours}h) ...")
+    retried = 0
     for row in rows:
+        if retried >= max_retry:
+            break
         row = dict(row)
         tid = row.get("torbox_id")
         if tid:
@@ -590,6 +594,7 @@ def _retry_stalled(db: TrackDB, torbox: TorboxClient,
         _log(f"  Re-searching: {row['artist']} — {row['album']}")
         db.upsert_album(row["artist"], row["album"], status="pending",
                         torbox_id=None)
+        retried += 1
 
 
 def _normalize(s: str) -> str:

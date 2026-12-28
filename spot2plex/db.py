@@ -207,7 +207,7 @@ class TrackDB:
             "pending": _count("pending"),
             "submitted": album_submitted["c"] if album_submitted else 0,
             "not_found": self.conn.execute(
-                "SELECT COUNT(*) c FROM albums WHERE status='not_found'"
+                "SELECT COUNT(*) c FROM albums WHERE status IN ('not_found','no_link')"
             ).fetchone()["c"],
             "errors": self.conn.execute(
                 "SELECT COUNT(*) c FROM albums WHERE status='error'"
@@ -225,7 +225,7 @@ class TrackDB:
     def reset_not_found(self) -> int:
         cur = self.conn.execute(
             "UPDATE albums SET status='pending', updated_at=CURRENT_TIMESTAMP "
-            "WHERE status='not_found'"
+            "WHERE status IN ('not_found','no_link')"
         )
         self.conn.commit()
         return cur.rowcount

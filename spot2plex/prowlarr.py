@@ -34,6 +34,7 @@ class ProwlarrClient:
 
     def search(self, query: str, categories: list[int] | None = None,
                limit: int = 20) -> list[SearchResult]:
+        import time
         cats = categories or AUDIO_CATEGORIES
         params = {
             "query": query,
@@ -43,6 +44,7 @@ class ProwlarrClient:
         }
         resp = self.session.get(f"{self.url}/api/v1/search", params=params)
         resp.raise_for_status()
+        time.sleep(2)
 
         results = []
         for item in resp.json():
