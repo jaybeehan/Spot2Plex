@@ -78,6 +78,16 @@
     <div class="stat"><div class="n">{{ stats.not_found }}</div><div class="l">Not Found</div></div>
     <div class="stat"><div class="n">{{ stats.errors }}</div><div class="l">Errors</div></div>
   </div>
+  {% if stats.not_found > 0 or stats.errors > 0 %}
+  <div style="display:flex;gap:.5rem;margin-bottom:1.2rem;flex-wrap:wrap;">
+    {% if stats.not_found > 0 %}
+    <form method="post" action="/reset-not-found"><button class="btn btn-outline" style="font-size:.8rem;padding:.3rem .8rem;">Retry Not Found</button></form>
+    {% endif %}
+    {% if stats.errors > 0 %}
+    <form method="post" action="/reset-errors"><button class="btn btn-outline" style="font-size:.8rem;padding:.3rem .8rem;">Reset Errors</button></form>
+    {% endif %}
+  </div>
+  {% endif %}
 
   <!-- Spotify Connection -->
   <div class="card">

@@ -222,5 +222,13 @@ class TrackDB:
         self.conn.commit()
         return cur.rowcount
 
+    def reset_not_found(self) -> int:
+        cur = self.conn.execute(
+            "UPDATE albums SET status='pending', updated_at=CURRENT_TIMESTAMP "
+            "WHERE status='not_found'"
+        )
+        self.conn.commit()
+        return cur.rowcount
+
     def close(self):
         self.conn.close()

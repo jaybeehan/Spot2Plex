@@ -254,6 +254,12 @@ def create_app(cfg: Config | None = None) -> Flask:
         flash(f"Reset {n} albums from error to pending.", "success")
         return redirect(url_for("index"))
 
+    @app.route("/reset-not-found", methods=["POST"])
+    def reset_not_found():
+        n = db.reset_not_found()
+        flash(f"Reset {n} albums from not-found to pending.", "success")
+        return redirect(url_for("index"))
+
     @app.route("/delete-playlist/<playlist_id>", methods=["POST"])
     def delete_playlist(playlist_id):
         db.delete_playlist(playlist_id)
@@ -307,10 +313,15 @@ def _run_sync(cfg: Config, db: TrackDB):
                 if status in ("submitted", "downloading"):
                     submitted.append((artist, album))
                 continue
+            if status == "not_found":
+                continue
 
+            track_names = [t["track_name"] for t in tracks]
             _log(f"Searching: {artist} — {album}")
             try:
-                result = prowlarr.search_album(artist, album, cfg.quality)
+                result = prowlarr.search_album(
+                    artist, album, cfg.quality,
+                    track_names=track_names)
             except Exception as e:
                 _log(f"  Search error: {e}")
                 continue

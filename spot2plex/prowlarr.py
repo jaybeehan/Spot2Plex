@@ -66,21 +66,41 @@ class ProwlarrClient:
         return results
 
     def search_album(self, artist: str, album: str,
-                     quality: str = "any") -> SearchResult | None:
+                     quality: str = "any",
+                     track_names: list[str] | None = None,
+                     ) -> SearchResult | None:
         import re
-        query = f"{artist} {album}"
+        first_artist = re.split(r"[;,&]", artist)[0].strip()
+
+        query = f"{first_artist} {album}"
         results = self.search(query)
         if not results:
             clean = re.sub(
                 r"\s*[\(\[].*?[\)\]]", "", album).strip()
             if clean and clean != album:
-                results = self.search(f"{artist} {clean}")
+                results = self.search(f"{first_artist} {clean}")
+        if not results and first_artist != artist:
+            results = self.search(f"{artist} {album}")
         if not results:
             results = self.search(album)
-        if not results:
-            return None
 
-        return _pick_best(results, quality)
+        if results:
+            return _pick_best(results, quality)
+
+        if track_names:
+            for track in track_names[:3]:
+                clean_track = re.sub(r"\s*[\(\[].*?[\)\]]", "", track).strip()
+                results = self.search(f"{first_artist} {clean_track}")
+                if results:
+                    return _pick_best(results, quality)
+
+        results = self.search(f"{first_artist} discography")
+        if not results:
+            results = self.search(first_artist)
+        if results:
+            return _pick_best(results, quality)
+
+        return None
 
 
 def _pick_best(results: list[SearchResult], quality: str) -> SearchResult | None:
@@ -91,6 +111,8 @@ def _pick_best(results: list[SearchResult], quality: str) -> SearchResult | None
         elif quality == "mp3" and r.is_mp3:
             q = 2
         elif r.is_lossless:
+            q = 2
+        elif r.is_mp3:
             q = 1
         return (q, r.seeders, -r.size)
 
