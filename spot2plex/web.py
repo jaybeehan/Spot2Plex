@@ -553,7 +553,7 @@ def _check_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config):
 
 def _retry_stalled(db: TrackDB, torbox: TorboxClient,
                    prowlarr: ProwlarrClient, cfg: Config):
-    stall_hours = int(os.environ.get("STALL_HOURS", "24"))
+    stall_hours = int(os.environ.get("STALL_HOURS", "4"))
     max_retry = int(os.environ.get("STALL_MAX_RETRY", "20"))
     rows = db.conn.execute(
         "SELECT * FROM albums WHERE status IN ('submitted','downloading') "
