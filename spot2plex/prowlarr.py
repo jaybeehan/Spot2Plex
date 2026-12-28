@@ -83,21 +83,31 @@ class ProwlarrClient:
                     seen.add(key)
                     all_results.append(r)
 
-        results = self.search(f"{first_artist} {album}")
-        _add(results)
-        if not all_results:
+        def _clean_album(name):
+            clean = re.sub(r"\s*[\(\[].*?[\)\]]", "", name).strip()
             clean = re.sub(
-                r"\s*[\(\[].*?[\)\]]", "", album).strip()
-            if clean and clean != album:
-                _add(self.search(f"{first_artist} {clean}"))
+                r"\s*[-–—:]\s*(Deluxe|Special|Expanded|Anniversary|Bonus"
+                r"|Remaster(ed)?|Limited|Collector.s|Complete|Super Deluxe"
+                r"|Premium|Standard|Original|20\d{2})\b.*$",
+                "", clean, flags=re.IGNORECASE).strip()
+            clean = re.sub(r"\s+(EP|LP)$", "", clean, flags=re.IGNORECASE).strip()
+            return clean
+
+        clean_album = _clean_album(album)
+        _add(self.search(f"{first_artist} {clean_album}"))
+        if not all_results and clean_album != album:
+            _add(self.search(f"{first_artist} {album}"))
         if not all_results and first_artist != artist:
-            _add(self.search(f"{artist} {album}"))
+            _add(self.search(f"{artist} {clean_album}"))
         if not all_results:
-            _add(self.search(album))
+            _add(self.search(clean_album))
 
         if not all_results and track_names:
             for track in track_names[:3]:
                 clean_track = re.sub(r"\s*[\(\[].*?[\)\]]", "", track).strip()
+                clean_track = re.sub(
+                    r"\s*[-–—]\s*(feat|ft|with|featuring)\.?\s.*$",
+                    "", clean_track, flags=re.IGNORECASE).strip()
                 _add(self.search(f"{first_artist} {clean_track}"))
                 if all_results:
                     break
