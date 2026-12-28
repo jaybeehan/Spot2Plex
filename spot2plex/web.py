@@ -342,66 +342,67 @@ def _run_sync(cfg: Config, db: TrackDB):
             track_names = [t["track_name"] for t in tracks]
             _log(f"Searching: {artist} — {album}")
             try:
-                result = prowlarr.search_album(
+                results = prowlarr.search_album(
                     artist, album, cfg.quality,
                     track_names=track_names)
             except Exception as e:
                 _log(f"  Search error: {e}")
                 continue
 
-            if not result:
+            if not results:
                 _log(f"  No results found")
                 db.upsert_album(artist, album, status="not_found")
                 continue
 
-            _log(f"  Found: {result.title} ({result.seeders} seeds, "
-                 f"{result.size // 1_000_000}MB)")
+            data = None
+            for result in results[:5]:
+                _log(f"  Found: {result.title} ({result.seeders} seeds, "
+                     f"{result.size // 1_000_000}MB)")
 
-            magnet = result.magnet_url or ""
-            dl_url = result.download_url or ""
-            if dl_url.startswith("magnet:") and not magnet:
-                magnet = dl_url
-                dl_url = ""
-            try:
-                data = None
-                if dl_url and dl_url.startswith("http"):
-                    _log(f"  Downloading torrent via Prowlarr ...")
-                    try:
-                        resp = prowlarr.session.get(
-                            dl_url, allow_redirects=False)
-                        if resp.status_code in (301, 302, 303, 307, 308):
-                            loc = resp.headers.get("Location", "")
-                            if loc.startswith("magnet:"):
-                                _log(f"  Redirect to magnet, using it")
-                                data = torbox.add_magnet(loc)
-                            else:
-                                resp = prowlarr.session.get(
-                                    loc, allow_redirects=True)
-                                resp.raise_for_status()
-                                data = torbox.add_torrent_file(resp.content)
-                        elif resp.ok:
-                            content = resp.content
-                            text = content[:200].decode(
-                                "utf-8", errors="ignore").strip()
-                            if text.startswith("magnet:"):
-                                data = torbox.add_magnet(text)
-                            elif len(content) > 50:
-                                data = torbox.add_torrent_file(content)
-                            else:
-                                _log(f"  Download too small "
-                                     f"({len(content)}b), trying magnet")
-                    except Exception as e:
-                        _log(f"  Prowlarr download failed: {e}, "
-                             f"trying magnet")
-                if data is None and magnet.startswith("magnet:"):
-                    _log(f"  Sending magnet to TorBox ...")
-                    data = torbox.add_magnet(magnet)
-                if data is None:
-                    _log(f"  No usable download link")
-                    continue
-            except Exception as e:
-                _log(f"  TorBox error: {e}")
-                db.upsert_album(artist, album, status="error")
+                magnet = result.magnet_url or ""
+                dl_url = result.download_url or ""
+                if dl_url.startswith("magnet:") and not magnet:
+                    magnet = dl_url
+                    dl_url = ""
+                try:
+                    if dl_url and dl_url.startswith("http"):
+                        _log(f"  Downloading torrent via Prowlarr ...")
+                        try:
+                            resp = prowlarr.session.get(
+                                dl_url, allow_redirects=False)
+                            if resp.status_code in (301, 302, 303, 307, 308):
+                                loc = resp.headers.get("Location", "")
+                                if loc.startswith("magnet:"):
+                                    _log(f"  Redirect to magnet, using it")
+                                    data = torbox.add_magnet(loc)
+                                else:
+                                    resp = prowlarr.session.get(
+                                        loc, allow_redirects=True)
+                                    resp.raise_for_status()
+                                    data = torbox.add_torrent_file(resp.content)
+                            elif resp.ok:
+                                content = resp.content
+                                text = content[:200].decode(
+                                    "utf-8", errors="ignore").strip()
+                                if text.startswith("magnet:"):
+                                    data = torbox.add_magnet(text)
+                                elif len(content) > 50:
+                                    data = torbox.add_torrent_file(content)
+                        except Exception as e:
+                            _log(f"  Prowlarr download failed: {e}, "
+                                 f"trying magnet")
+                    if data is None and magnet.startswith("magnet:"):
+                        _log(f"  Sending magnet to TorBox ...")
+                        data = torbox.add_magnet(magnet)
+                except Exception as e:
+                    _log(f"  TorBox error: {e}")
+                if data is not None:
+                    break
+                _log(f"  No usable link, trying next result ...")
+
+            if data is None:
+                _log(f"  No usable download link from any result")
+                db.upsert_album(artist, album, status="not_found")
                 continue
 
             torbox_id = (data.get("torrent_id") or data.get("id")

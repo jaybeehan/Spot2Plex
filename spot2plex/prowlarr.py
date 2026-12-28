@@ -68,43 +68,49 @@ class ProwlarrClient:
     def search_album(self, artist: str, album: str,
                      quality: str = "any",
                      track_names: list[str] | None = None,
-                     ) -> SearchResult | None:
+                     ) -> list[SearchResult]:
         import re
         first_artist = re.split(r"[;,&]", artist)[0].strip()
+        all_results = []
+        seen = set()
 
-        query = f"{first_artist} {album}"
-        results = self.search(query)
-        if not results:
+        def _add(results):
+            for r in results:
+                key = r.magnet_url or r.download_url
+                if key and key not in seen:
+                    seen.add(key)
+                    all_results.append(r)
+
+        results = self.search(f"{first_artist} {album}")
+        _add(results)
+        if not all_results:
             clean = re.sub(
                 r"\s*[\(\[].*?[\)\]]", "", album).strip()
             if clean and clean != album:
-                results = self.search(f"{first_artist} {clean}")
-        if not results and first_artist != artist:
-            results = self.search(f"{artist} {album}")
-        if not results:
-            results = self.search(album)
+                _add(self.search(f"{first_artist} {clean}"))
+        if not all_results and first_artist != artist:
+            _add(self.search(f"{artist} {album}"))
+        if not all_results:
+            _add(self.search(album))
 
-        if results:
-            return _pick_best(results, quality)
-
-        if track_names:
+        if not all_results and track_names:
             for track in track_names[:3]:
                 clean_track = re.sub(r"\s*[\(\[].*?[\)\]]", "", track).strip()
-                results = self.search(f"{first_artist} {clean_track}")
-                if results:
-                    return _pick_best(results, quality)
+                _add(self.search(f"{first_artist} {clean_track}"))
+                if all_results:
+                    break
 
-        results = self.search(f"{first_artist} discography")
-        if not results:
-            results = self.search(first_artist)
-        if results:
-            return _pick_best(results, quality)
+        if not all_results:
+            _add(self.search(f"{first_artist} discography"))
+        if not all_results:
+            _add(self.search(first_artist))
 
-        return None
+        return _sort_results(all_results, quality)
 
 
-def _pick_best(results: list[SearchResult], quality: str) -> SearchResult | None:
+def _sort_results(results: list[SearchResult], quality: str) -> list[SearchResult]:
     def score(r: SearchResult) -> tuple:
+        has_magnet = 1 if r.magnet_url else 0
         q = 0
         if quality == "flac" and r.is_lossless:
             q = 2
@@ -114,7 +120,7 @@ def _pick_best(results: list[SearchResult], quality: str) -> SearchResult | None
             q = 2
         elif r.is_mp3:
             q = 1
-        return (q, r.seeders, -r.size)
+        return (has_magnet, q, r.seeders, -r.size)
 
     results.sort(key=score, reverse=True)
-    return results[0] if results else None
+    return results
