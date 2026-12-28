@@ -31,6 +31,7 @@ class TrackDB:
                 album       TEXT NOT NULL,
                 torbox_id   INTEGER,
                 magnet      TEXT,
+                retry_count INTEGER NOT NULL DEFAULT 0,
                 status      TEXT NOT NULL DEFAULT 'pending',
                 created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 updated_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -59,6 +60,11 @@ class TrackDB:
             );
         """)
         self.conn.commit()
+        try:
+            self.conn.execute("SELECT retry_count FROM albums LIMIT 1")
+        except sqlite3.OperationalError:
+            self.conn.execute("ALTER TABLE albums ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0")
+            self.conn.commit()
 
     def is_track_known(self, spotify_uri: str) -> bool:
         row = self.conn.execute(

@@ -591,9 +591,15 @@ def _retry_stalled(db: TrackDB, torbox: TorboxClient,
             except Exception:
                 pass
 
-        _log(f"  Re-searching: {row['artist']} — {row['album']}")
-        db.upsert_album(row["artist"], row["album"], status="pending",
-                        torbox_id=None)
+        retries = row.get("retry_count", 0) + 1
+        if retries >= 2:
+            _log(f"  Giving up: {row['artist']} — {row['album']} (retried {retries}x)")
+            db.upsert_album(row["artist"], row["album"], status="not_found",
+                            torbox_id=None, retry_count=retries)
+        else:
+            _log(f"  Re-searching: {row['artist']} — {row['album']} (retry {retries})")
+            db.upsert_album(row["artist"], row["album"], status="pending",
+                            torbox_id=None, retry_count=retries)
         retried += 1
 
 
