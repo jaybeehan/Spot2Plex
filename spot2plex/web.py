@@ -260,6 +260,12 @@ def create_app(cfg: Config | None = None) -> Flask:
         flash(f"Reset {n} albums from not-found to pending.", "success")
         return redirect(url_for("index"))
 
+    @app.route("/reset-downloaded", methods=["POST"])
+    def reset_downloaded():
+        n = db.reset_downloaded()
+        flash(f"Reset {n} downloaded albums to pending.", "success")
+        return redirect(url_for("index"))
+
     @app.route("/delete-playlist/<playlist_id>", methods=["POST"])
     def delete_playlist(playlist_id):
         db.delete_playlist(playlist_id)

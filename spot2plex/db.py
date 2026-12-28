@@ -230,5 +230,17 @@ class TrackDB:
         self.conn.commit()
         return cur.rowcount
 
+    def reset_downloaded(self) -> int:
+        self.conn.execute(
+            "UPDATE tracks SET status='pending', file_path=NULL, "
+            "updated_at=CURRENT_TIMESTAMP WHERE status='downloaded'"
+        )
+        cur = self.conn.execute(
+            "UPDATE albums SET status='pending', updated_at=CURRENT_TIMESTAMP "
+            "WHERE status='done'"
+        )
+        self.conn.commit()
+        return cur.rowcount
+
     def close(self):
         self.conn.close()
