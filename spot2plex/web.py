@@ -412,8 +412,9 @@ def _run_sync(cfg: Config, db: TrackDB):
         if submitted:
             _log(f"\nWaiting for {len(submitted)} albums on TorBox ...")
             _wait_and_download(db, torbox, cfg, submitted)
-        else:
-            _check_and_download(db, torbox, cfg)
+
+        _check_and_download(db, torbox, cfg)
+        _retry_stalled(db, torbox, prowlarr, cfg)
 
         _log("Sync complete.")
 
@@ -517,6 +518,47 @@ def _check_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config):
                       "cached"):
             _log(f"  Downloading: {row['artist']} — {row['album']}")
             _download_album(db, torbox, cfg, row["artist"], row["album"], info)
+
+
+def _retry_stalled(db: TrackDB, torbox: TorboxClient,
+                   prowlarr: ProwlarrClient, cfg: Config):
+    stall_hours = int(os.environ.get("STALL_HOURS", "6"))
+    rows = db.conn.execute(
+        "SELECT * FROM albums WHERE status IN ('submitted','downloading') "
+        "AND updated_at < datetime('now', ?)",
+        (f"-{stall_hours} hours",),
+    ).fetchall()
+    if not rows:
+        return
+
+    _log(f"\nRetrying {len(rows)} stalled albums (>{stall_hours}h) ...")
+    for row in rows:
+        row = dict(row)
+        tid = row.get("torbox_id")
+        if tid:
+            try:
+                info = torbox.get_torrent(tid)
+                progress = info.get("progress", 0)
+                state = (info.get("download_state") or "").lower()
+                if state in ("completed", "done", "uploading", "seeding",
+                             "cached"):
+                    _log(f"  Ready: {row['artist']} — {row['album']}")
+                    _download_album(db, torbox, cfg, row["artist"],
+                                    row["album"], info)
+                    continue
+                if progress > 0.1:
+                    _log(f"  {row['artist']} — {row['album']}: {progress:.0%}, keeping")
+                    continue
+            except Exception:
+                pass
+            try:
+                torbox.delete_torrent(tid)
+            except Exception:
+                pass
+
+        _log(f"  Re-searching: {row['artist']} — {row['album']}")
+        db.upsert_album(row["artist"], row["album"], status="pending",
+                        torbox_id=None)
 
 
 def _normalize(s: str) -> str:
