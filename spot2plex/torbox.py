@@ -77,6 +77,17 @@ class TorboxClient:
             return data
         return data.get("download_url", data) if isinstance(data, dict) else str(data)
 
+    def search(self, query: str) -> list[dict]:
+        try:
+            data = self._get("/torrents/search", query=query)
+        except Exception:
+            return []
+        if isinstance(data, list):
+            return data
+        if isinstance(data, dict):
+            return data.get("torrents", [])
+        return []
+
     def delete_torrent(self, torrent_id: int):
         self._post(
             "/torrents/controltorrent",

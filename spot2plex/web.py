@@ -401,7 +401,28 @@ def _run_sync(cfg: Config, db: TrackDB):
                 _log(f"  No usable link, trying next result ...")
 
             if data is None:
-                _log(f"  No usable download link from any result")
+                import re
+                first_artist = re.split(r"[;,&]", artist)[0].strip()
+                for tq in [f"{first_artist} {album}", first_artist]:
+                    _log(f"  Trying TorBox search: {tq}")
+                    try:
+                        tb_results = torbox.search(tq)
+                        for tbr in (tb_results or [])[:3]:
+                            tb_magnet = tbr.get("magnet") or tbr.get("magnet_url") or ""
+                            tb_hash = tbr.get("hash") or tbr.get("info_hash") or ""
+                            if not tb_magnet and tb_hash:
+                                tb_magnet = f"magnet:?xt=urn:btih:{tb_hash}"
+                            if tb_magnet:
+                                _log(f"  Found via TorBox: {tbr.get('name','?')}")
+                                data = torbox.add_magnet(tb_magnet)
+                                break
+                    except Exception as e:
+                        _log(f"  TorBox search error: {e}")
+                    if data is not None:
+                        break
+
+            if data is None:
+                _log(f"  No usable download link from any source")
                 db.upsert_album(artist, album, status="no_link")
                 continue
 
