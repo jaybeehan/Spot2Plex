@@ -638,6 +638,8 @@ def _check_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config):
         try:
             info = torbox.get_torrent(tid)
         except Exception:
+            db.upsert_album(row["artist"], row["album"], torbox_id=None)
+            no_tid += 1
             continue
         state = (info.get("download_state") or "").lower()
         progress = info.get("progress", 0)
@@ -661,7 +663,19 @@ def _check_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config):
                             "progress": progress, "seeds": seeds})
 
     if no_tid:
-        _log(f"  {no_tid} albums have no TorBox ID — cannot check status")
+        _log(f"  {no_tid} albums have no TorBox ID — resetting to pending for re-search")
+        for row in pending:
+            tid = row.get("torbox_id")
+            if not tid:
+                retries = row.get("retry_count", 0) + 1
+                if retries >= 3:
+                    db.upsert_album(row["artist"], row["album"],
+                                    status="not_found", torbox_id=None,
+                                    retry_count=retries)
+                else:
+                    db.upsert_album(row["artist"], row["album"],
+                                    status="pending", torbox_id=None,
+                                    retry_count=retries)
     _torbox_status.update(ready=ready, downloading=downloading,
                           stalled=stalled, total=len(pending),
                           details=details)
@@ -670,7 +684,7 @@ def _check_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config):
 def _retry_stalled(db: TrackDB, torbox: TorboxClient,
                    prowlarr: ProwlarrClient, cfg: Config):
     stall_hours = int(os.environ.get("STALL_HOURS", "4"))
-    max_retry = int(os.environ.get("STALL_MAX_RETRY", "20"))
+    max_retry = int(os.environ.get("STALL_MAX_RETRY", "100"))
     rows = db.conn.execute(
         "SELECT * FROM albums WHERE status IN ('submitted','downloading') "
         "AND updated_at < datetime('now', ?)",
