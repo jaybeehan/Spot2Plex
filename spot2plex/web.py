@@ -96,12 +96,14 @@ def create_app(cfg: Config | None = None) -> Flask:
         connected = bool(tokens and tokens.get("access_token"))
         playlists = db.get_playlists()
         stats = db.get_stats()
+        from . import __version__
         return render_template("index.html",
                                connected=connected,
                                playlists=playlists,
                                stats=stats,
                                sync_status=_sync_status,
-                               has_spotify=bool(cfg.spotify_client_id))
+                               has_spotify=bool(cfg.spotify_client_id),
+                               version=__version__)
 
     @app.route("/connect")
     def connect():
