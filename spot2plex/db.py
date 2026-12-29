@@ -229,6 +229,7 @@ class TrackDB:
                JOIN albums a ON rc.artist = a.artist AND rc.album = a.album
                WHERE rc.status = 'pending'
                AND a.status IN ('not_found', 'no_link')
+               AND rc.seeders > 0
                ORDER BY rc.artist, rc.album, rc.seeders DESC"""
         ).fetchall()
         return [dict(r) for r in rows]
@@ -239,7 +240,8 @@ class TrackDB:
                FROM review_candidates rc
                JOIN albums a ON rc.artist = a.artist AND rc.album = a.album
                WHERE rc.status = 'pending'
-               AND a.status IN ('not_found', 'no_link')"""
+               AND a.status IN ('not_found', 'no_link')
+               AND rc.seeders > 0"""
         ).fetchone()
         return row["c"] if row else 0
 

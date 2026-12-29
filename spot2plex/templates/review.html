@@ -88,7 +88,11 @@
         </div>
       </div>
       <div class="c-actions">
+        {% if c.seeders > 0 %}
         <button class="btn btn-green" onclick="accept(this, {{ c.id }})">Accept</button>
+        {% else %}
+        <span style="color:var(--dim); font-size:.75rem;">no seeds</span>
+        {% endif %}
         <button class="btn btn-outline" onclick="skip(this, {{ c.id }})">Skip</button>
       </div>
     </div>

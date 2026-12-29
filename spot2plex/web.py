@@ -354,6 +354,8 @@ def create_app(cfg: Config | None = None) -> Flask:
         row = dict(row)
         magnet = row.get("magnet_url") or ""
         download = row.get("download_url") or ""
+        torbox = TorboxClient(cfg.torbox_api_key)
+        prowlarr = ProwlarrClient(cfg.prowlarr_url, cfg.prowlarr_api_key)
         data = None
         try:
             if magnet:
