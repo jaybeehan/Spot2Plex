@@ -54,6 +54,9 @@ class ProwlarrClient:
             if download.startswith("magnet:") and not magnet:
                 magnet = download
                 download = ""
+            if magnet and not magnet.startswith("magnet:"):
+                download = download or magnet
+                magnet = ""
             if not magnet and info_hash:
                 magnet = f"magnet:?xt=urn:btih:{info_hash}"
             if not magnet and not download:
