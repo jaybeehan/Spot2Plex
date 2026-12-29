@@ -58,7 +58,14 @@ class ProwlarrClient:
                 download = download or magnet
                 magnet = ""
             if not magnet and info_hash:
-                magnet = f"magnet:?xt=urn:btih:{info_hash}"
+                magnet = (
+                    f"magnet:?xt=urn:btih:{info_hash}"
+                    "&tr=udp://tracker.opentrackr.org:1337/announce"
+                    "&tr=udp://open.stealth.si:80/announce"
+                    "&tr=udp://tracker.openbittorrent.com:6969/announce"
+                    "&tr=udp://exodus.desync.com:6969/announce"
+                    "&tr=udp://tracker.torrent.eu.org:451/announce"
+                )
             if not magnet and not download:
                 continue
             results.append(SearchResult(

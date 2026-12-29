@@ -536,13 +536,25 @@ def _wait_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config,
 
             if not tid and torrent_list:
                 needle = _normalize(f"{artist} {album}")
+                needle_words = set(needle.split())
+                best_score = 0
+                best_t = None
                 for t in torrent_list:
                     tname = _normalize(t.get("name", ""))
                     if needle in tname or tname in needle:
-                        tid = t.get("id")
-                        db.upsert_album(artist, album, torbox_id=tid)
-                        _log(f"  Matched TorBox torrent for {artist} — {album} (id={tid})")
+                        best_t = t
                         break
+                    tname_words = set(tname.split())
+                    if needle_words and tname_words:
+                        overlap = len(needle_words & tname_words)
+                        score = overlap / len(needle_words)
+                        if score > best_score and score >= 0.6:
+                            best_score = score
+                            best_t = t
+                if best_t:
+                    tid = best_t.get("id")
+                    db.upsert_album(artist, album, torbox_id=tid)
+                    _log(f"  Matched TorBox torrent for {artist} — {album} (id={tid})")
 
             if not tid:
                 del pending[(artist, album)]
@@ -584,26 +596,42 @@ def _check_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config):
     torrent_list = None
     try:
         torrent_list = torbox.list_torrents()
+        if torrent_list:
+            _log(f"  TorBox has {len(torrent_list)} torrents")
     except Exception:
         pass
 
     ready = 0
     downloading = 0
     stalled = 0
+    no_tid = 0
     details = []
 
     for row in pending:
         tid = row.get("torbox_id")
         if not tid and torrent_list:
             needle = _normalize(f"{row['artist']} {row['album']}")
+            needle_words = set(needle.split())
+            best_score = 0
+            best_tid = None
             for t in torrent_list:
                 tname = _normalize(t.get("name", ""))
                 if needle in tname or tname in needle:
-                    tid = t.get("id")
-                    db.upsert_album(row["artist"], row["album"],
-                                    torbox_id=tid)
+                    best_tid = t.get("id")
                     break
+                tname_words = set(tname.split())
+                if needle_words and tname_words:
+                    overlap = len(needle_words & tname_words)
+                    score = overlap / len(needle_words)
+                    if score > best_score and score >= 0.6:
+                        best_score = score
+                        best_tid = t.get("id")
+            if best_tid:
+                tid = best_tid
+                db.upsert_album(row["artist"], row["album"],
+                                torbox_id=tid)
         if not tid:
+            no_tid += 1
             continue
         try:
             info = torbox.get_torrent(tid)
@@ -630,6 +658,8 @@ def _check_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config):
             details.append({"name": label, "state": "downloading",
                             "progress": progress, "seeds": seeds})
 
+    if no_tid:
+        _log(f"  {no_tid} albums have no TorBox ID — cannot check status")
     _torbox_status.update(ready=ready, downloading=downloading,
                           stalled=stalled, total=len(pending),
                           details=details)
