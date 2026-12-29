@@ -1,3 +1,4 @@
+import hashlib
 import io
 import os
 import secrets
@@ -16,6 +17,52 @@ from .prowlarr import ProwlarrClient
 from .torbox import TorboxClient, TorboxError, AUDIO_EXTENSIONS
 from .organizer import organize_file, read_metadata
 from .spotify import SpotifyClient
+
+def _hash_from_torrent(data: bytes) -> str | None:
+    try:
+        def _bdecode(buf, pos=0):
+            ch = buf[pos:pos+1]
+            if ch == b'd':
+                d, pos = {}, pos + 1
+                while buf[pos:pos+1] != b'e':
+                    k, pos = _bdecode(buf, pos)
+                    v, pos = _bdecode(buf, pos)
+                    d[k] = v
+                return d, pos + 1
+            if ch == b'l':
+                lst, pos = [], pos + 1
+                while buf[pos:pos+1] != b'e':
+                    v, pos = _bdecode(buf, pos)
+                    lst.append(v)
+                return lst, pos + 1
+            if ch == b'i':
+                end = buf.index(b'e', pos)
+                return int(buf[pos+1:end]), end + 1
+            if ch.isdigit() or ch == b'0':
+                colon = buf.index(b':', pos)
+                n = int(buf[pos:colon])
+                s = colon + 1
+                return buf[s:s+n], s + n
+            raise ValueError(f"bad bencode at {pos}")
+
+        meta, _ = _bdecode(data)
+        info = meta[b'info']
+        def _bencode(obj):
+            if isinstance(obj, dict):
+                items = sorted(obj.items())
+                return b'd' + b''.join(_bencode(k) + _bencode(v) for k, v in items) + b'e'
+            if isinstance(obj, list):
+                return b'l' + b''.join(_bencode(i) for i in obj) + b'e'
+            if isinstance(obj, int):
+                return f'i{obj}e'.encode()
+            if isinstance(obj, bytes):
+                return f'{len(obj)}:'.encode() + obj
+            return _bencode(str(obj).encode())
+
+        return hashlib.sha1(_bencode(info)).hexdigest()
+    except Exception:
+        return None
+
 
 _sync_status: dict = {"running": False, "message": "", "log": []}
 _torbox_status: dict = {"ready": 0, "downloading": 0, "stalled": 0,
@@ -379,7 +426,14 @@ def _run_sync(cfg: Config, db: TrackDB):
                                     resp = prowlarr.session.get(
                                         loc, allow_redirects=True)
                                     resp.raise_for_status()
-                                    data = torbox.add_torrent_file(resp.content)
+                                    try:
+                                        data = torbox.add_torrent_file(resp.content)
+                                    except Exception:
+                                        h = _hash_from_torrent(resp.content)
+                                        if h:
+                                            _log(f"  Extracted hash from torrent")
+                                            data = torbox.add_magnet(
+                                                f"magnet:?xt=urn:btih:{h}")
                             elif resp.ok:
                                 content = resp.content
                                 text = content[:200].decode(
@@ -387,7 +441,14 @@ def _run_sync(cfg: Config, db: TrackDB):
                                 if text.startswith("magnet:"):
                                     data = torbox.add_magnet(text)
                                 elif len(content) > 50:
-                                    data = torbox.add_torrent_file(content)
+                                    try:
+                                        data = torbox.add_torrent_file(content)
+                                    except Exception:
+                                        h = _hash_from_torrent(content)
+                                        if h:
+                                            _log(f"  Extracted hash from torrent file")
+                                            data = torbox.add_magnet(
+                                                f"magnet:?xt=urn:btih:{h}")
                         except Exception as e:
                             _log(f"  Prowlarr download failed: {e}, "
                                  f"trying magnet")
