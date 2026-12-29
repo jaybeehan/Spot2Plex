@@ -780,7 +780,7 @@ def _check_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config):
 
 def _retry_stalled(db: TrackDB, torbox: TorboxClient,
                    prowlarr: ProwlarrClient, cfg: Config):
-    stall_hours = int(os.environ.get("STALL_HOURS", "4"))
+    stall_hours = int(os.environ.get("STALL_HOURS", "2"))
     max_retry = int(os.environ.get("STALL_MAX_RETRY", "100"))
     rows = db.conn.execute(
         "SELECT * FROM albums WHERE status IN ('submitted','downloading') "
@@ -801,6 +801,7 @@ def _retry_stalled(db: TrackDB, torbox: TorboxClient,
             try:
                 info = torbox.get_torrent(tid)
                 progress = info.get("progress", 0)
+                seeds = info.get("seeds", 0)
                 state = (info.get("download_state") or "").lower()
                 if state in ("completed", "done", "uploading", "seeding",
                              "cached"):
@@ -808,9 +809,10 @@ def _retry_stalled(db: TrackDB, torbox: TorboxClient,
                     _download_album(db, torbox, cfg, row["artist"],
                                     row["album"], info)
                     continue
-                if progress > 0.1:
-                    _log(f"  {row['artist']} — {row['album']}: {progress:.0%}, keeping")
+                if progress > 0.1 and seeds > 0:
+                    _log(f"  {row['artist']} — {row['album']}: {progress:.0%} ({seeds} seeds), keeping")
                     continue
+                _log(f"  Stalled: {row['artist']} — {row['album']} ({progress:.0%}, {seeds} seeds) — deleting")
             except Exception:
                 pass
             try:
@@ -819,7 +821,7 @@ def _retry_stalled(db: TrackDB, torbox: TorboxClient,
                 pass
 
         retries = row.get("retry_count", 0) + 1
-        if retries >= 2:
+        if retries >= 3:
             _log(f"  Giving up: {row['artist']} — {row['album']} (retried {retries}x)")
             db.upsert_album(row["artist"], row["album"], status="not_found",
                             torbox_id=None, retry_count=retries)
