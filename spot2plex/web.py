@@ -520,6 +520,8 @@ def _run_sync(cfg: Config, db: TrackDB):
 
         _log(f"Grouped into {len(albums)} albums.")
         submitted = []
+        max_submit = int(os.environ.get("MAX_SUBMIT_PER_SYNC", "50"))
+        new_submissions = 0
 
         for (artist, album), tracks in albums.items():
             status = db.get_album_status(artist, album)
@@ -528,6 +530,8 @@ def _run_sync(cfg: Config, db: TrackDB):
                     submitted.append((artist, album))
                 continue
             if status in ("not_found", "no_link"):
+                continue
+            if new_submissions >= max_submit:
                 continue
 
             track_names = [t["track_name"] for t in tracks]
@@ -661,8 +665,12 @@ def _run_sync(cfg: Config, db: TrackDB):
             db.upsert_album(artist, album, status="submitted",
                             torbox_id=torbox_id, magnet=magnet or "torrent_file")
             submitted.append((artist, album))
-            time.sleep(1)
+            new_submissions += 1
+            time.sleep(2)
 
+        if new_submissions:
+            _log(f"Submitted {new_submissions} new albums this cycle "
+                 f"(max {max_submit})")
         if submitted:
             _log(f"\nWaiting for {len(submitted)} albums on TorBox ...")
             _wait_and_download(db, torbox, cfg, submitted)
