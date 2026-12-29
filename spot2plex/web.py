@@ -497,6 +497,26 @@ def _run_sync(cfg: Config, db: TrackDB):
                 _log(f"  Already in TorBox")
             else:
                 _log(f"  Submitted to TorBox (id={torbox_id})")
+            if not torbox_id:
+                try:
+                    tlist = torbox.list_torrents()
+                    needle = _normalize(f"{artist} {album}")
+                    needle_words = set(needle.split())
+                    for t in (tlist or []):
+                        tname = _normalize(t.get("name", ""))
+                        if needle in tname or tname in needle:
+                            torbox_id = t.get("id")
+                            break
+                        tname_words = set(tname.split())
+                        if needle_words and tname_words:
+                            overlap = len(needle_words & tname_words)
+                            if overlap / len(needle_words) >= 0.6:
+                                torbox_id = t.get("id")
+                                break
+                    if torbox_id:
+                        _log(f"  Matched TorBox id={torbox_id}")
+                except Exception:
+                    pass
             db.upsert_album(artist, album, status="submitted",
                             torbox_id=torbox_id, magnet=magnet or "torrent_file")
             submitted.append((artist, album))
