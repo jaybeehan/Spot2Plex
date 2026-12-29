@@ -327,6 +327,80 @@ def create_app(cfg: Config | None = None) -> Flask:
         flash("Playlist removed.", "success")
         return redirect(url_for("index"))
 
+    @app.route("/review")
+    def review():
+        from . import __version__
+        candidates = db.get_review_candidates()
+        albums = {}
+        for c in candidates:
+            key = (c["artist"], c["album"])
+            if key not in albums:
+                albums[key] = {"artist": c["artist"], "album": c["album"],
+                               "candidates": []}
+            albums[key]["candidates"].append(c)
+        for a in albums.values():
+            a["candidates"] = a["candidates"][:3]
+        return render_template("review.html",
+                               albums=list(albums.values()),
+                               version=__version__)
+
+    @app.route("/review/accept/<int:candidate_id>", methods=["POST"])
+    def review_accept(candidate_id):
+        row = db.conn.execute(
+            "SELECT * FROM review_candidates WHERE id=?", (candidate_id,)
+        ).fetchone()
+        if not row:
+            return jsonify(ok=False, error="not found"), 404
+        row = dict(row)
+        magnet = row.get("magnet_url") or ""
+        download = row.get("download_url") or ""
+        data = None
+        try:
+            if magnet:
+                data = torbox.add_magnet(magnet)
+            elif download:
+                resp = prowlarr.session.get(download, allow_redirects=True,
+                                            timeout=30)
+                content = resp.content
+                text = content[:200].decode("utf-8", errors="ignore").strip()
+                if text.startswith("magnet:"):
+                    data = torbox.add_magnet(text)
+                else:
+                    h = _hash_from_torrent(content)
+                    if h:
+                        data = torbox.add_magnet(f"magnet:?xt=urn:btih:{h}")
+                    elif resp.ok:
+                        data = torbox.add_torrent_file(content)
+        except Exception as e:
+            return jsonify(ok=False, error=str(e)), 500
+        if data is None:
+            return jsonify(ok=False, error="could not submit"), 400
+        torbox_id = (data.get("torrent_id") or data.get("id")
+                     or data.get("torrent_db_id"))
+        db.upsert_album(row["artist"], row["album"], status="submitted",
+                        torbox_id=torbox_id, retry_count=0)
+        db.clear_review_candidates(row["artist"], row["album"])
+        return jsonify(ok=True, artist=row["artist"], album=row["album"])
+
+    @app.route("/review/skip/<int:candidate_id>", methods=["POST"])
+    def review_skip(candidate_id):
+        db.dismiss_review_candidate(candidate_id)
+        return jsonify(ok=True)
+
+    @app.route("/review/skip-album", methods=["POST"])
+    def review_skip_album():
+        artist = request.json.get("artist", "")
+        album = request.json.get("album", "")
+        if artist and album:
+            db.dismiss_review_album(artist, album)
+        return jsonify(ok=True)
+
+    @app.route("/review/search", methods=["POST"])
+    def review_search_now():
+        threading.Thread(target=_search_review_candidates,
+                         args=(cfg, db), daemon=True).start()
+        return jsonify(ok=True, message="Search started")
+
     sync_interval = int(os.environ.get("SYNC_INTERVAL", "3600"))
     if sync_interval > 0:
         def _auto_sync():
@@ -530,6 +604,9 @@ def _run_sync(cfg: Config, db: TrackDB):
         _retry_stalled(db, torbox, prowlarr, cfg)
 
         _log("Sync complete.")
+        _log("Searching for review candidates ...")
+        _search_review_candidates(cfg, db)
+        _log("Review search done.")
 
     except Exception as e:
         _log(f"Sync failed: {e}")
@@ -751,6 +828,51 @@ def _retry_stalled(db: TrackDB, torbox: TorboxClient,
             db.upsert_album(row["artist"], row["album"], status="pending",
                             torbox_id=None, retry_count=retries)
         retried += 1
+
+
+def _search_review_candidates(cfg: Config, db: TrackDB):
+    prowlarr = ProwlarrClient(cfg.prowlarr_url, cfg.prowlarr_api_key)
+    rows = db.conn.execute(
+        "SELECT * FROM albums WHERE status IN ('not_found', 'no_link')"
+    ).fetchall()
+    if not rows:
+        return
+    existing = set()
+    for r in db.conn.execute(
+        "SELECT artist || '|||' || album AS k FROM review_candidates WHERE status='pending'"
+    ).fetchall():
+        existing.add(r["k"])
+
+    searched = 0
+    for row in rows:
+        row = dict(row)
+        key = f"{row['artist']}|||{row['album']}"
+        if key in existing:
+            continue
+        import re
+        first_artist = re.split(r"[;,&]", row["artist"])[0].strip()
+        queries = [
+            f"{first_artist} {row['album']}",
+            row["album"],
+            first_artist,
+        ]
+        for q in queries:
+            try:
+                results = prowlarr.search(q, limit=10)
+            except Exception:
+                continue
+            for r in results[:3]:
+                db.add_review_candidate(
+                    artist=row["artist"], album=row["album"],
+                    title=r.title, magnet_url=r.magnet_url,
+                    download_url=r.download_url, size=r.size,
+                    seeders=r.seeders, indexer=r.indexer,
+                )
+            if results:
+                break
+        searched += 1
+        if searched >= 50:
+            break
 
 
 def _normalize(s: str) -> str:

@@ -7,7 +7,7 @@
 <style>
   :root { --bg: #0f0f13; --card: #1a1a24; --border: #2a2a3a; --text: #e0e0e8;
           --dim: #888; --green: #1db954; --green-d: #168d40; --red: #e54545;
-          --blue: #4a9eff; }
+          --blue: #4a9eff; --yellow: #f0c040; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
          background: var(--bg); color: var(--text); line-height: 1.5; padding: 1.5rem; }
@@ -86,6 +86,11 @@
     <div class="stat"><div class="n">{{ stats.pending }}</div><div class="l">Pending</div></div>
     <div class="stat"><div class="n">{{ stats.submitted }}</div><div class="l">In TorBox</div></div>
     <div class="stat"><div class="n">{{ stats.not_found }}</div><div class="l">Not Found</div></div>
+    {% if stats.review > 0 %}
+    <a href="/review" class="stat" style="text-decoration:none; border-color:var(--yellow);">
+      <div class="n" style="color:var(--yellow);">{{ stats.review }}</div><div class="l">To Review</div>
+    </a>
+    {% endif %}
     <div class="stat"><div class="n">{{ stats.errors }}</div><div class="l">Errors</div></div>
   </div>
   {% if stats.not_found > 0 or stats.errors > 0 or stats.downloaded > 0 %}

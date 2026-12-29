@@ -58,6 +58,21 @@ class TrackDB:
                 key   TEXT PRIMARY KEY,
                 value TEXT
             );
+
+            CREATE TABLE IF NOT EXISTS review_candidates (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                artist      TEXT NOT NULL,
+                album       TEXT NOT NULL,
+                title       TEXT NOT NULL,
+                magnet_url  TEXT,
+                download_url TEXT,
+                size        INTEGER DEFAULT 0,
+                seeders     INTEGER DEFAULT 0,
+                indexer     TEXT,
+                status      TEXT NOT NULL DEFAULT 'pending',
+                created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(artist, album, title)
+            );
         """)
         self.conn.commit()
         try:
@@ -195,6 +210,60 @@ class TrackDB:
         self.conn.execute("DELETE FROM kv WHERE key LIKE 'spotify_%'")
         self.conn.commit()
 
+    # -- review candidates --
+
+    def add_review_candidate(self, artist: str, album: str, title: str,
+                             magnet_url: str = "", download_url: str = "",
+                             size: int = 0, seeders: int = 0, indexer: str = ""):
+        self.conn.execute(
+            """INSERT OR IGNORE INTO review_candidates
+               (artist, album, title, magnet_url, download_url, size, seeders, indexer)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (artist, album, title, magnet_url, download_url, size, seeders, indexer),
+        )
+        self.conn.commit()
+
+    def get_review_candidates(self) -> list[dict]:
+        rows = self.conn.execute(
+            """SELECT rc.* FROM review_candidates rc
+               JOIN albums a ON rc.artist = a.artist AND rc.album = a.album
+               WHERE rc.status = 'pending'
+               AND a.status IN ('not_found', 'no_link')
+               ORDER BY rc.artist, rc.album, rc.seeders DESC"""
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_review_albums_count(self) -> int:
+        row = self.conn.execute(
+            """SELECT COUNT(DISTINCT rc.artist || '|||' || rc.album) c
+               FROM review_candidates rc
+               JOIN albums a ON rc.artist = a.artist AND rc.album = a.album
+               WHERE rc.status = 'pending'
+               AND a.status IN ('not_found', 'no_link')"""
+        ).fetchone()
+        return row["c"] if row else 0
+
+    def dismiss_review_candidate(self, candidate_id: int):
+        self.conn.execute(
+            "UPDATE review_candidates SET status='skipped' WHERE id=?",
+            (candidate_id,),
+        )
+        self.conn.commit()
+
+    def dismiss_review_album(self, artist: str, album: str):
+        self.conn.execute(
+            "UPDATE review_candidates SET status='skipped' WHERE artist=? AND album=?",
+            (artist, album),
+        )
+        self.conn.commit()
+
+    def clear_review_candidates(self, artist: str, album: str):
+        self.conn.execute(
+            "DELETE FROM review_candidates WHERE artist=? AND album=?",
+            (artist, album),
+        )
+        self.conn.commit()
+
     # -- stats --
 
     def get_stats(self) -> dict:
@@ -218,6 +287,7 @@ class TrackDB:
             "errors": self.conn.execute(
                 "SELECT COUNT(*) c FROM albums WHERE status='error'"
             ).fetchone()["c"],
+            "review": self.get_review_albums_count(),
         }
 
     def reset_errors(self) -> int:
