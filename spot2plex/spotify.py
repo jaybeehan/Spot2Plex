@@ -129,6 +129,65 @@ class SpotifyClient:
             offset += 50
         return tracks
 
+    def search_artists(self, query: str, limit: int = 10) -> list[dict]:
+        data = self._get("/search", q=query, type="artist", limit=limit)
+        artists = []
+        for a in (data.get("artists") or {}).get("items", []):
+            artists.append({
+                "id": a["id"],
+                "name": a["name"],
+                "image": (a.get("images") or [{}])[0].get("url", ""),
+                "followers": a.get("followers", {}).get("total", 0),
+            })
+        return artists
+
+    def get_artist_albums(self, artist_id: str) -> list[dict]:
+        albums = []
+        offset = 0
+        while True:
+            data = self._get(f"/artists/{artist_id}/albums",
+                             include_groups="album,single", limit=50, offset=offset)
+            for a in data.get("items", []):
+                albums.append({
+                    "id": a["id"],
+                    "name": a["name"],
+                    "year": (a.get("release_date") or "")[:4],
+                    "total_tracks": a.get("total_tracks", 0),
+                    "image": (a.get("images") or [{}])[0].get("url", ""),
+                    "type": a.get("album_type", "album"),
+                    "artists": "; ".join(ar["name"] for ar in a.get("artists", [])),
+                })
+            if not data.get("next"):
+                break
+            offset += 50
+        seen = set()
+        unique = []
+        for a in albums:
+            key = a["name"].lower()
+            if key not in seen:
+                seen.add(key)
+                unique.append(a)
+        return unique
+
+    def get_album_tracks(self, album_id: str) -> list[dict]:
+        data = self._get(f"/albums/{album_id}")
+        album_name = data.get("name", "")
+        album_artists = "; ".join(a["name"] for a in data.get("artists", []))
+        tracks = []
+        for t in (data.get("tracks") or {}).get("items", []):
+            artists = "; ".join(a["name"] for a in t.get("artists", []))
+            tracks.append({
+                "spotify_uri": t.get("uri", ""),
+                "name": t.get("name", ""),
+                "artist": artists,
+                "album": album_name,
+                "album_artist": album_artists,
+                "track_number": t.get("track_number", 0),
+                "duration_ms": t.get("duration_ms", 0),
+                "isrc": (t.get("external_ids") or {}).get("isrc", ""),
+            })
+        return tracks
+
     def get_user_playlists(self) -> list[dict]:
         playlists = []
         offset = 0

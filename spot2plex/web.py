@@ -401,6 +401,74 @@ def create_app(cfg: Config | None = None) -> Flask:
                          args=(cfg, db), daemon=True).start()
         return jsonify(ok=True, message="Search started")
 
+    # -- Explore artist --
+
+    @app.route("/explore")
+    def explore():
+        from . import __version__
+        q = request.args.get("q", "").strip()
+        artists = []
+        if q:
+            sp = _spotify()
+            tokens = db.get_spotify_tokens()
+            if tokens:
+                sp.access_token = tokens["access_token"]
+                sp.refresh_token = tokens["refresh_token"]
+                try:
+                    artists = sp.search_artists(q)
+                    db.save_spotify_tokens(sp.access_token, sp.refresh_token)
+                except Exception:
+                    pass
+        return render_template("explore.html", query=q, artists=artists,
+                               version=__version__)
+
+    @app.route("/explore/artist/<artist_id>")
+    def explore_artist(artist_id):
+        from . import __version__
+        sp = _spotify()
+        tokens = db.get_spotify_tokens()
+        if not tokens:
+            flash("Connect Spotify first.", "error")
+            return redirect(url_for("index"))
+        sp.access_token = tokens["access_token"]
+        sp.refresh_token = tokens["refresh_token"]
+        try:
+            albums = sp.get_artist_albums(artist_id)
+            db.save_spotify_tokens(sp.access_token, sp.refresh_token)
+        except Exception as e:
+            flash(f"Spotify error: {e}", "error")
+            return redirect(url_for("explore"))
+        return render_template("explore_artist.html", albums=albums,
+                               artist_id=artist_id, version=__version__)
+
+    @app.route("/explore/album/<album_id>")
+    def explore_album(album_id):
+        sp = _spotify()
+        tokens = db.get_spotify_tokens()
+        if not tokens:
+            return jsonify(error="not connected"), 401
+        sp.access_token = tokens["access_token"]
+        sp.refresh_token = tokens["refresh_token"]
+        try:
+            tracks = sp.get_album_tracks(album_id)
+            db.save_spotify_tokens(sp.access_token, sp.refresh_token)
+        except Exception as e:
+            return jsonify(error=str(e)), 500
+        return jsonify(tracks=tracks)
+
+    @app.route("/explore/add-tracks", methods=["POST"])
+    def explore_add_tracks():
+        tracks = request.json.get("tracks", [])
+        added = 0
+        for t in tracks:
+            uri = t.get("spotify_uri", "")
+            if not uri or db.is_track_known(uri):
+                continue
+            db.add_track(uri, t["artist"], t["name"], t["album"],
+                         t.get("isrc", ""))
+            added += 1
+        return jsonify(ok=True, added=added)
+
     sync_interval = int(os.environ.get("SYNC_INTERVAL", "3600"))
     if sync_interval > 0:
         def _auto_sync():
@@ -758,6 +826,34 @@ def _check_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config):
             downloading += 1
             details.append({"name": label, "state": "downloading",
                             "progress": progress, "seeds": seeds})
+
+    max_stalled = int(os.environ.get("MAX_STALLED", "4"))
+    if stalled > max_stalled:
+        _log(f"  {stalled} stalled torrents (max {max_stalled}) — cleaning up ...")
+        removed = 0
+        for d in details:
+            if d["state"] != "stalled" or removed >= stalled - max_stalled:
+                break
+            for row in pending:
+                if f"{row['artist']} — {row['album']}" == d["name"]:
+                    tid = row.get("torbox_id")
+                    if tid:
+                        try:
+                            torbox.delete_torrent(tid)
+                        except Exception:
+                            pass
+                    retries = row.get("retry_count", 0) + 1
+                    if retries >= 3:
+                        db.upsert_album(row["artist"], row["album"],
+                                        status="not_found", torbox_id=None,
+                                        retry_count=retries)
+                    else:
+                        db.upsert_album(row["artist"], row["album"],
+                                        status="pending", torbox_id=None,
+                                        retry_count=retries)
+                    removed += 1
+                    break
+        _log(f"  Removed {removed} stalled torrents")
 
     if no_tid:
         _log(f"  {no_tid} albums have no TorBox ID — resetting to pending for re-search")
