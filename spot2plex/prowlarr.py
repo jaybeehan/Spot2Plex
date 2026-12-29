@@ -50,9 +50,12 @@ class ProwlarrClient:
         for item in resp.json():
             magnet = item.get("magnetUrl") or ""
             download = item.get("downloadUrl") or ""
+            info_hash = item.get("infoHash") or ""
             if download.startswith("magnet:") and not magnet:
                 magnet = download
                 download = ""
+            if not magnet and info_hash:
+                magnet = f"magnet:?xt=urn:btih:{info_hash}"
             if not magnet and not download:
                 continue
             results.append(SearchResult(
