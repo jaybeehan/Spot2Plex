@@ -556,7 +556,10 @@ def _run_sync(cfg: Config, db: TrackDB):
                     magnet = dl_url
                     dl_url = ""
                 try:
-                    if dl_url and dl_url.startswith("http"):
+                    if magnet.startswith("magnet:"):
+                        _log(f"  Using magnet link")
+                        data = torbox.add_magnet(magnet)
+                    elif dl_url and dl_url.startswith("http"):
                         _log(f"  Downloading torrent via Prowlarr ...")
                         try:
                             resp = prowlarr.session.get(
@@ -596,11 +599,7 @@ def _run_sync(cfg: Config, db: TrackDB):
                                         except Exception:
                                             pass
                         except Exception as e:
-                            _log(f"  Prowlarr download failed: {e}, "
-                                 f"trying magnet")
-                    if data is None and magnet.startswith("magnet:"):
-                        _log(f"  Sending magnet to TorBox ...")
-                        data = torbox.add_magnet(magnet)
+                            _log(f"  Prowlarr download failed: {e}")
                 except Exception as e:
                     _log(f"  TorBox error: {e}")
                 if data is not None:
