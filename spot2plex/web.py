@@ -434,21 +434,23 @@ def _run_sync(cfg: Config, db: TrackDB):
                                             _log(f"  Extracted hash from torrent")
                                             data = torbox.add_magnet(
                                                 f"magnet:?xt=urn:btih:{h}")
-                            elif resp.ok:
+                            else:
                                 content = resp.content
                                 text = content[:200].decode(
                                     "utf-8", errors="ignore").strip()
                                 if text.startswith("magnet:"):
                                     data = torbox.add_magnet(text)
                                 elif len(content) > 50:
-                                    try:
-                                        data = torbox.add_torrent_file(content)
-                                    except Exception:
-                                        h = _hash_from_torrent(content)
-                                        if h:
-                                            _log(f"  Extracted hash from torrent file")
-                                            data = torbox.add_magnet(
-                                                f"magnet:?xt=urn:btih:{h}")
+                                    h = _hash_from_torrent(content)
+                                    if h:
+                                        _log(f"  Extracted hash from torrent")
+                                        data = torbox.add_magnet(
+                                            f"magnet:?xt=urn:btih:{h}")
+                                    elif resp.ok:
+                                        try:
+                                            data = torbox.add_torrent_file(content)
+                                        except Exception:
+                                            pass
                         except Exception as e:
                             _log(f"  Prowlarr download failed: {e}, "
                                  f"trying magnet")
