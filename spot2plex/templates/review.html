@@ -71,12 +71,17 @@
 
   {% for a in albums %}
   <div class="card" id="album-{{ loop.index }}">
-    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:.6rem;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:.4rem;">
       <div class="album-title">
         <span class="artist">{{ a.artist }}</span> — {{ a.album }}
       </div>
       <button class="btn-skip-all" onclick="skipAlbum(this, '{{ a.artist|e }}', '{{ a.album|e }}')">Skip all</button>
     </div>
+    {% if a.tracks %}
+    <div style="font-size:.75rem; color:var(--dim); margin-bottom:.6rem; padding:.4rem .6rem; background:var(--bg); border-radius:4px;">
+      Looking for: {{ a.tracks | join(", ") }}
+    </div>
+    {% endif %}
     {% for c in a.candidates %}
     <div class="candidate" id="cand-{{ c.id }}">
       <div class="c-info">

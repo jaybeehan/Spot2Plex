@@ -335,8 +335,16 @@ def create_app(cfg: Config | None = None) -> Flask:
         for c in candidates:
             key = (c["artist"], c["album"])
             if key not in albums:
+                tracks = db.get_pending_tracks(c["artist"], c["album"])
+                if not tracks:
+                    tracks = db.conn.execute(
+                        "SELECT track_name FROM tracks WHERE artist=? AND album=?",
+                        (c["artist"], c["album"]),
+                    ).fetchall()
+                    tracks = [dict(t) for t in tracks]
+                track_names = [t.get("track_name", "") for t in tracks]
                 albums[key] = {"artist": c["artist"], "album": c["album"],
-                               "candidates": []}
+                               "candidates": [], "tracks": track_names}
             albums[key]["candidates"].append(c)
         for a in albums.values():
             a["candidates"] = a["candidates"][:3]
