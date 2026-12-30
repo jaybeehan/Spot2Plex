@@ -243,7 +243,13 @@ if (el) el.scrollTop = el.scrollHeight;
     items.forEach(function(t){
       var pct=Math.round((t.progress||0)*100);
       var meta=pct+'%';
-      if(t.seeds) meta+=', '+t.seeds+' seeds';
+      if(t.speed>0){
+        var s=t.speed;
+        if(s>=1048576) meta+=' · '+(s/1048576).toFixed(1)+' MB/s';
+        else if(s>=1024) meta+=' · '+(s/1024).toFixed(0)+' KB/s';
+        else meta+=' · '+s+' B/s';
+      }
+      if(t.seeds) meta+=' · '+t.seeds+' seeds';
       if(t.state==='stalled') meta='no seeds';
       if(t.state==='ready') meta='ready';
       html+='<div class="tb-item">';

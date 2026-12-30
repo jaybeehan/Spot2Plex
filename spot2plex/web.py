@@ -846,10 +846,11 @@ def _check_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config):
         state = (info.get("download_state") or "").lower()
         progress = info.get("progress", 0)
         seeds = info.get("seeds", 0)
+        speed = info.get("download_speed", 0)
         label = f"{row['artist']} — {row['album']}"
 
         if state in ("completed", "done", "uploading", "seeding",
-                      "cached"):
+                      "cached") or progress >= 0.99:
             ready += 1
             details.append({"name": label, "state": "ready",
                             "progress": 1.0})
@@ -862,7 +863,8 @@ def _check_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config):
         else:
             downloading += 1
             details.append({"name": label, "state": "downloading",
-                            "progress": progress, "seeds": seeds})
+                            "progress": progress, "seeds": seeds,
+                            "speed": speed})
 
     max_stalled = int(os.environ.get("MAX_STALLED", "4"))
     if stalled > max_stalled:
