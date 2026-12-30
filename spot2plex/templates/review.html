@@ -58,7 +58,8 @@
     </div>
     <div style="display:flex; gap:.5rem; align-items:center;">
       {% if albums %}
-      <button class="btn btn-green" onclick="autoAccept(this)" style="font-size:.8rem;">Auto-accept matches</button>
+      <button class="btn btn-green" onclick="autoAccept(this)" style="font-size:.8rem;">Auto-accept exact matches</button>
+      <button class="btn btn-outline" onclick="freshSearch(this)" style="font-size:.8rem;">Re-search</button>
       {% endif %}
       <span class="count">{{ albums|length }} albums to review</span>
     </div>
@@ -176,6 +177,18 @@ function autoAccept(btn) {
       btn.textContent = 'Error — try again';
       btn.disabled = false;
     });
+}
+
+function freshSearch(btn) {
+  btn.disabled = true;
+  btn.textContent = 'Clearing & re-searching...';
+  fetch('/review/search', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({fresh: true})
+  }).then(function() {
+    btn.textContent = 'Re-search started — refresh in a minute';
+  });
 }
 
 function updateCount() {

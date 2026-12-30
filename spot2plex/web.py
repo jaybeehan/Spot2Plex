@@ -410,6 +410,11 @@ def create_app(cfg: Config | None = None) -> Flask:
 
     @app.route("/review/search", methods=["POST"])
     def review_search_now():
+        fresh = request.json.get("fresh", False) if request.is_json else False
+        if fresh:
+            db.conn.execute(
+                "DELETE FROM review_candidates WHERE status='pending'")
+            db.conn.commit()
         threading.Thread(target=_search_review_candidates,
                          args=(cfg, db), daemon=True).start()
         return jsonify(ok=True, message="Search started")
@@ -435,7 +440,7 @@ def create_app(cfg: Config | None = None) -> Flask:
             title_words = set(norm_title.split())
             artist_match = len(artist_words & title_words) / max(len(artist_words), 1)
             album_match = len(album_words & title_words) / max(len(album_words), 1)
-            if artist_match >= 0.5 and album_match >= 0.5 and (c.get("seeders") or 0) > 0:
+            if artist_match >= 0.9 and album_match >= 0.9 and (c.get("seeders") or 0) > 0:
                 magnet = c.get("magnet_url") or ""
                 dl_url = c.get("download_url") or ""
                 if dl_url.startswith("magnet:") and not magnet:
@@ -1048,7 +1053,7 @@ def _search_review_candidates(cfg: Config, db: TrackDB):
             title_words = set(norm_title.split())
             a_match = len(artist_words & title_words) / max(len(artist_words), 1)
             al_match = len(album_words & title_words) / max(len(album_words), 1)
-            if a_match >= 0.5 and al_match >= 0.5:
+            if a_match >= 0.9 and al_match >= 0.9:
                 magnet = r.magnet_url or ""
                 dl_url = r.download_url or ""
                 if dl_url.startswith("magnet:") and not magnet:
@@ -1071,14 +1076,24 @@ def _search_review_candidates(cfg: Config, db: TrackDB):
                         pass
 
         if not accepted_one:
-            for r in best_candidates[:3]:
+            worth_review = []
+            for r in best_candidates[:5]:
+                if (r.seeders or 0) <= 0:
+                    continue
+                nt = _normalize(r.title)
+                tw = set(nt.split())
+                am = len(artist_words & tw) / max(len(artist_words), 1)
+                if am >= 0.3:
+                    worth_review.append(r)
+            for r in worth_review[:3]:
                 db.add_review_candidate(
                     artist=row["artist"], album=row["album"],
                     title=r.title, magnet_url=r.magnet_url,
                     download_url=r.download_url, size=r.size,
                     seeders=r.seeders, indexer=r.indexer,
                 )
-            queued += 1
+            if worth_review:
+                queued += 1
 
         searched += 1
 
