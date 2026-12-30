@@ -1072,6 +1072,7 @@ def _search_review_candidates(cfg: Config, db: TrackDB):
 
 def _auto_accept_candidates(cfg: Config, db: TrackDB, torbox: TorboxClient):
     import re
+    prowlarr = ProwlarrClient(cfg.prowlarr_url, cfg.prowlarr_api_key)
     candidates = db.get_review_candidates()
     if not candidates:
         return
@@ -1104,26 +1105,57 @@ def _auto_accept_candidates(cfg: Config, db: TrackDB, torbox: TorboxClient):
             any_plausible = True
             if (c.get("seeders") or 0) <= 0:
                 continue
-            if artist_words.issubset(title_words) and album_words.issubset(title_words):
-                magnet = c.get("magnet_url") or ""
-                dl_url = c.get("download_url") or ""
-                if dl_url.startswith("magnet:") and not magnet:
-                    magnet = dl_url
+            if not (artist_words.issubset(title_words) and album_words.issubset(title_words)):
+                continue
+            magnet = c.get("magnet_url") or ""
+            dl_url = c.get("download_url") or ""
+            if dl_url.startswith("magnet:") and not magnet:
+                magnet = dl_url
+            data = None
+            try:
                 if magnet.startswith("magnet:"):
-                    try:
-                        data = torbox.add_magnet(magnet)
-                        torbox_id = (data.get("torrent_id") or data.get("id")
-                                     or data.get("torrent_db_id"))
-                        db.upsert_album(key[0], key[1],
-                                        status="submitted",
-                                        torbox_id=torbox_id, retry_count=0)
-                        db.clear_review_candidates(key[0], key[1])
-                        accepted += 1
-                        did_accept = True
-                        time.sleep(2)
-                        break
-                    except Exception:
-                        pass
+                    data = torbox.add_magnet(magnet)
+                elif dl_url and dl_url.startswith("http"):
+                    resp = prowlarr.session.get(dl_url, allow_redirects=False,
+                                                 timeout=30)
+                    if resp.status_code in (301, 302, 303, 307, 308):
+                        loc = resp.headers.get("Location", "")
+                        if loc.startswith("magnet:"):
+                            data = torbox.add_magnet(loc)
+                        else:
+                            resp = prowlarr.session.get(loc, allow_redirects=True)
+                            resp.raise_for_status()
+                            h = _hash_from_torrent(resp.content)
+                            if h:
+                                data = torbox.add_magnet(
+                                    f"magnet:?xt=urn:btih:{h}")
+                            else:
+                                data = torbox.add_torrent_file(resp.content)
+                    else:
+                        content = resp.content
+                        text = content[:200].decode("utf-8", errors="ignore")
+                        if text.strip().startswith("magnet:"):
+                            data = torbox.add_magnet(text.strip())
+                        elif len(content) > 50:
+                            h = _hash_from_torrent(content)
+                            if h:
+                                data = torbox.add_magnet(
+                                    f"magnet:?xt=urn:btih:{h}")
+                            elif resp.ok:
+                                data = torbox.add_torrent_file(content)
+            except Exception:
+                continue
+            if data:
+                torbox_id = (data.get("torrent_id") or data.get("id")
+                             or data.get("torrent_db_id"))
+                db.upsert_album(key[0], key[1],
+                                status="submitted",
+                                torbox_id=torbox_id, retry_count=0)
+                db.clear_review_candidates(key[0], key[1])
+                accepted += 1
+                did_accept = True
+                time.sleep(2)
+                break
         if not did_accept:
             if not any_plausible:
                 db.dismiss_review_album(key[0], key[1])
