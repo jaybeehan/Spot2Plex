@@ -56,7 +56,12 @@
       <a href="/" style="font-size:.85rem">&larr; Back</a>
       <span style="margin-left:1rem; font-weight:600;">Review Candidates</span>
     </div>
-    <span class="count">{{ albums|length }} albums to review</span>
+    <div style="display:flex; gap:.5rem; align-items:center;">
+      {% if albums %}
+      <button class="btn btn-green" onclick="autoAccept(this)" style="font-size:.8rem;">Auto-accept matches</button>
+      {% endif %}
+      <span class="count">{{ albums|length }} albums to review</span>
+    </div>
   </div>
 
   {% if not albums %}
@@ -155,6 +160,21 @@ function searchNow(btn) {
   fetch('/review/search', {method: 'POST'})
     .then(function() {
       btn.textContent = 'Search started — refresh in a minute';
+    });
+}
+
+function autoAccept(btn) {
+  btn.disabled = true;
+  btn.textContent = 'Processing...';
+  fetch('/review/auto-accept', {method: 'POST'})
+    .then(function(r) { return r.json(); })
+    .then(function(d) {
+      btn.textContent = d.accepted + ' accepted, ' + d.skipped + ' need review';
+      setTimeout(function() { location.reload(); }, 2000);
+    })
+    .catch(function() {
+      btn.textContent = 'Error — try again';
+      btn.disabled = false;
     });
 }
 

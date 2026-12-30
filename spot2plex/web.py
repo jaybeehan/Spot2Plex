@@ -411,6 +411,48 @@ def create_app(cfg: Config | None = None) -> Flask:
                          args=(cfg, db), daemon=True).start()
         return jsonify(ok=True, message="Search started")
 
+    @app.route("/review/auto-accept", methods=["POST"])
+    def review_auto_accept():
+        candidates = db.get_review_candidates()
+        torbox = TorboxClient(cfg.torbox_api_key)
+        accepted = 0
+        skipped = 0
+        seen_albums = set()
+        for c in candidates:
+            key = (c["artist"], c["album"])
+            if key in seen_albums:
+                continue
+            norm_title = _normalize(c["title"])
+            import re
+            first_artist = _normalize(
+                re.split(r"[;,&]", c["artist"])[0].strip())
+            norm_album = _normalize(c["album"])
+            artist_words = set(first_artist.split())
+            album_words = set(norm_album.split())
+            title_words = set(norm_title.split())
+            artist_match = len(artist_words & title_words) / max(len(artist_words), 1)
+            album_match = len(album_words & title_words) / max(len(album_words), 1)
+            if artist_match >= 0.5 and album_match >= 0.5:
+                magnet = c.get("magnet_url") or ""
+                if magnet:
+                    try:
+                        data = torbox.add_magnet(magnet)
+                        torbox_id = (data.get("torrent_id") or data.get("id")
+                                     or data.get("torrent_db_id"))
+                        db.upsert_album(c["artist"], c["album"],
+                                        status="submitted",
+                                        torbox_id=torbox_id, retry_count=0)
+                        db.clear_review_candidates(c["artist"], c["album"])
+                        accepted += 1
+                        seen_albums.add(key)
+                        time.sleep(2)
+                        continue
+                    except Exception:
+                        pass
+            skipped += 1
+            seen_albums.add(key)
+        return jsonify(ok=True, accepted=accepted, skipped=skipped)
+
     # -- Explore artist --
 
     @app.route("/explore")
