@@ -426,52 +426,8 @@ def create_app(cfg: Config | None = None) -> Flask:
         return jsonify(ok=True, message="Auto-accept started")
 
     def _auto_accept_worker(cfg, db):
-        import re
-        candidates = db.get_review_candidates()
         torbox = TorboxClient(cfg.torbox_api_key)
-        accepted = 0
-        skipped = 0
-        albums_cands = {}
-        for c in candidates:
-            key = (c["artist"], c["album"])
-            albums_cands.setdefault(key, []).append(c)
-
-        for key, cands in albums_cands.items():
-            first_artist = _normalize(
-                re.split(r"[;,&]", key[0])[0].strip())
-            norm_album = _normalize(key[1])
-            artist_words = set(first_artist.split())
-            album_words = set(norm_album.split())
-
-            did_accept = False
-            for c in cands:
-                if (c.get("seeders") or 0) <= 0:
-                    continue
-                norm_title = _normalize(c["title"])
-                title_words = set(norm_title.split())
-                if artist_words.issubset(title_words) and album_words.issubset(title_words):
-                    magnet = c.get("magnet_url") or ""
-                    dl_url = c.get("download_url") or ""
-                    if dl_url.startswith("magnet:") and not magnet:
-                        magnet = dl_url
-                    if magnet.startswith("magnet:"):
-                        try:
-                            data = torbox.add_magnet(magnet)
-                            torbox_id = (data.get("torrent_id") or data.get("id")
-                                         or data.get("torrent_db_id"))
-                            db.upsert_album(key[0], key[1],
-                                            status="submitted",
-                                            torbox_id=torbox_id, retry_count=0)
-                            db.clear_review_candidates(key[0], key[1])
-                            accepted += 1
-                            did_accept = True
-                            time.sleep(2)
-                            break
-                        except Exception:
-                            pass
-            if not did_accept:
-                skipped += 1
-        _log(f"Auto-accept done: {accepted} accepted, {skipped} need review.")
+        _auto_accept_candidates(cfg, db, torbox)
 
     # -- Explore artist --
 
@@ -754,6 +710,8 @@ def _run_sync(cfg: Config, db: TrackDB):
         _log("Searching for review candidates ...")
         _search_review_candidates(cfg, db)
         _log("Review search done.")
+        _auto_accept_candidates(cfg, db, torbox)
+        _log("Auto-accept pass done.")
 
     except Exception as e:
         _log(f"Sync failed: {e}")
@@ -1108,6 +1066,58 @@ def _search_review_candidates(cfg: Config, db: TrackDB):
         _log(f"Auto-accepted {auto_accepted} albums from review search.")
     if queued:
         _log(f"Queued {queued} ambiguous albums for manual review.")
+
+
+def _auto_accept_candidates(cfg: Config, db: TrackDB, torbox: TorboxClient):
+    import re
+    candidates = db.get_review_candidates()
+    if not candidates:
+        return
+    accepted = 0
+    skipped = 0
+    albums_cands = {}
+    for c in candidates:
+        key = (c["artist"], c["album"])
+        albums_cands.setdefault(key, []).append(c)
+
+    for key, cands in albums_cands.items():
+        first_artist = _normalize(
+            re.split(r"[;,&]", key[0])[0].strip())
+        norm_album = _normalize(key[1])
+        artist_words = set(first_artist.split())
+        album_words = set(norm_album.split())
+
+        did_accept = False
+        for c in cands:
+            if (c.get("seeders") or 0) <= 0:
+                continue
+            norm_title = _normalize(c["title"])
+            title_words = set(norm_title.split())
+            if artist_words.issubset(title_words) and album_words.issubset(title_words):
+                magnet = c.get("magnet_url") or ""
+                dl_url = c.get("download_url") or ""
+                if dl_url.startswith("magnet:") and not magnet:
+                    magnet = dl_url
+                if magnet.startswith("magnet:"):
+                    try:
+                        data = torbox.add_magnet(magnet)
+                        torbox_id = (data.get("torrent_id") or data.get("id")
+                                     or data.get("torrent_db_id"))
+                        db.upsert_album(key[0], key[1],
+                                        status="submitted",
+                                        torbox_id=torbox_id, retry_count=0)
+                        db.clear_review_candidates(key[0], key[1])
+                        accepted += 1
+                        did_accept = True
+                        time.sleep(2)
+                        break
+                    except Exception:
+                        pass
+        if not did_accept:
+            skipped += 1
+    if accepted:
+        _log(f"Auto-accepted {accepted} exact matches, "
+             f"{skipped} remain for review.")
 
 
 def _normalize(s: str) -> str:
