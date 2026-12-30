@@ -1077,6 +1077,7 @@ def _auto_accept_candidates(cfg: Config, db: TrackDB, torbox: TorboxClient):
         return
     accepted = 0
     skipped = 0
+    dismissed = 0
     albums_cands = {}
     for c in candidates:
         key = (c["artist"], c["album"])
@@ -1090,11 +1091,19 @@ def _auto_accept_candidates(cfg: Config, db: TrackDB, torbox: TorboxClient):
         album_words = set(norm_album.split())
 
         did_accept = False
+        any_plausible = False
         for c in cands:
-            if (c.get("seeders") or 0) <= 0:
-                continue
             norm_title = _normalize(c["title"])
             title_words = set(norm_title.split())
+            a_overlap = len(artist_words & title_words) / max(len(artist_words), 1)
+            al_overlap = len(album_words & title_words) / max(len(album_words), 1)
+            if a_overlap < 0.3 or al_overlap < 0.3:
+                db.dismiss_review_candidate(c["id"])
+                dismissed += 1
+                continue
+            any_plausible = True
+            if (c.get("seeders") or 0) <= 0:
+                continue
             if artist_words.issubset(title_words) and album_words.issubset(title_words):
                 magnet = c.get("magnet_url") or ""
                 dl_url = c.get("download_url") or ""
@@ -1116,9 +1125,12 @@ def _auto_accept_candidates(cfg: Config, db: TrackDB, torbox: TorboxClient):
                     except Exception:
                         pass
         if not did_accept:
+            if not any_plausible:
+                db.dismiss_review_album(key[0], key[1])
             skipped += 1
-    if accepted:
-        _log(f"Auto-accepted {accepted} exact matches, "
+    if accepted or dismissed:
+        _log(f"Auto-accept: {accepted} submitted, "
+             f"{dismissed} wrong matches dismissed, "
              f"{skipped} remain for review.")
 
 
