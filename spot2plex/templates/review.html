@@ -166,12 +166,11 @@ function searchNow(btn) {
 
 function autoAccept(btn) {
   btn.disabled = true;
-  btn.textContent = 'Processing...';
+  btn.textContent = 'Running...';
   fetch('/review/auto-accept', {method: 'POST'})
     .then(function(r) { return r.json(); })
-    .then(function(d) {
-      btn.textContent = d.accepted + ' accepted, ' + d.skipped + ' need review';
-      setTimeout(function() { location.reload(); }, 2000);
+    .then(function() {
+      btn.textContent = 'Auto-accept running — refresh in a minute';
     })
     .catch(function() {
       btn.textContent = 'Error — try again';

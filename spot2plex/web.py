@@ -421,6 +421,11 @@ def create_app(cfg: Config | None = None) -> Flask:
 
     @app.route("/review/auto-accept", methods=["POST"])
     def review_auto_accept():
+        threading.Thread(target=_auto_accept_worker,
+                         args=(cfg, db), daemon=True).start()
+        return jsonify(ok=True, message="Auto-accept started")
+
+    def _auto_accept_worker(cfg, db):
         import re
         candidates = db.get_review_candidates()
         torbox = TorboxClient(cfg.torbox_api_key)
@@ -438,9 +443,9 @@ def create_app(cfg: Config | None = None) -> Flask:
             artist_words = set(first_artist.split())
             album_words = set(norm_album.split())
             title_words = set(norm_title.split())
-            artist_match = len(artist_words & title_words) / max(len(artist_words), 1)
-            album_match = len(album_words & title_words) / max(len(album_words), 1)
-            if artist_match >= 0.9 and album_match >= 0.9 and (c.get("seeders") or 0) > 0:
+            artist_all = artist_words.issubset(title_words)
+            album_all = album_words.issubset(title_words)
+            if artist_all and album_all and (c.get("seeders") or 0) > 0:
                 magnet = c.get("magnet_url") or ""
                 dl_url = c.get("download_url") or ""
                 if dl_url.startswith("magnet:") and not magnet:
@@ -462,7 +467,7 @@ def create_app(cfg: Config | None = None) -> Flask:
                         pass
             skipped += 1
             seen_albums.add(key)
-        return jsonify(ok=True, accepted=accepted, skipped=skipped)
+        _log(f"Auto-accept done: {accepted} accepted, {skipped} need review.")
 
     # -- Explore artist --
 
@@ -1051,9 +1056,7 @@ def _search_review_candidates(cfg: Config, db: TrackDB):
                 continue
             norm_title = _normalize(r.title)
             title_words = set(norm_title.split())
-            a_match = len(artist_words & title_words) / max(len(artist_words), 1)
-            al_match = len(album_words & title_words) / max(len(album_words), 1)
-            if a_match >= 0.9 and al_match >= 0.9:
+            if artist_words.issubset(title_words) and album_words.issubset(title_words):
                 magnet = r.magnet_url or ""
                 dl_url = r.download_url or ""
                 if dl_url.startswith("magnet:") and not magnet:
