@@ -413,6 +413,7 @@ def create_app(cfg: Config | None = None) -> Flask:
 
     @app.route("/review/auto-accept", methods=["POST"])
     def review_auto_accept():
+        import re
         candidates = db.get_review_candidates()
         torbox = TorboxClient(cfg.torbox_api_key)
         accepted = 0
@@ -423,7 +424,6 @@ def create_app(cfg: Config | None = None) -> Flask:
             if key in seen_albums:
                 continue
             norm_title = _normalize(c["title"])
-            import re
             first_artist = _normalize(
                 re.split(r"[;,&]", c["artist"])[0].strip())
             norm_album = _normalize(c["album"])
@@ -432,9 +432,12 @@ def create_app(cfg: Config | None = None) -> Flask:
             title_words = set(norm_title.split())
             artist_match = len(artist_words & title_words) / max(len(artist_words), 1)
             album_match = len(album_words & title_words) / max(len(album_words), 1)
-            if artist_match >= 0.5 and album_match >= 0.5:
+            if artist_match >= 0.5 and album_match >= 0.5 and (c.get("seeders") or 0) > 0:
                 magnet = c.get("magnet_url") or ""
-                if magnet:
+                dl_url = c.get("download_url") or ""
+                if dl_url.startswith("magnet:") and not magnet:
+                    magnet = dl_url
+                if magnet.startswith("magnet:"):
                     try:
                         data = torbox.add_magnet(magnet)
                         torbox_id = (data.get("torrent_id") or data.get("id")
@@ -988,7 +991,9 @@ def _retry_stalled(db: TrackDB, torbox: TorboxClient,
 
 
 def _search_review_candidates(cfg: Config, db: TrackDB):
+    import re
     prowlarr = ProwlarrClient(cfg.prowlarr_url, cfg.prowlarr_api_key)
+    torbox = TorboxClient(cfg.torbox_api_key)
     rows = db.conn.execute(
         "SELECT * FROM albums WHERE status IN ('not_found', 'no_link')"
     ).fetchall()
@@ -1000,36 +1005,84 @@ def _search_review_candidates(cfg: Config, db: TrackDB):
     ).fetchall():
         existing.add(r["k"])
 
+    auto_accepted = 0
+    queued = 0
     searched = 0
     for row in rows:
         row = dict(row)
         key = f"{row['artist']}|||{row['album']}"
         if key in existing:
             continue
-        import re
         first_artist = re.split(r"[;,&]", row["artist"])[0].strip()
         queries = [
             f"{first_artist} {row['album']}",
             row["album"],
-            first_artist,
         ]
+        best_candidates = []
         for q in queries:
             try:
                 results = prowlarr.search(q, limit=10)
             except Exception:
                 continue
-            for r in results[:3]:
+            if results:
+                best_candidates = results[:5]
+                break
+
+        if not best_candidates:
+            searched += 1
+            continue
+
+        norm_artist = _normalize(first_artist)
+        norm_album = _normalize(row["album"])
+        artist_words = set(norm_artist.split())
+        album_words = set(norm_album.split())
+
+        accepted_one = False
+        for r in best_candidates:
+            if (r.seeders or 0) <= 0:
+                continue
+            norm_title = _normalize(r.title)
+            title_words = set(norm_title.split())
+            a_match = len(artist_words & title_words) / max(len(artist_words), 1)
+            al_match = len(album_words & title_words) / max(len(album_words), 1)
+            if a_match >= 0.5 and al_match >= 0.5:
+                magnet = r.magnet_url or ""
+                dl_url = r.download_url or ""
+                if dl_url.startswith("magnet:") and not magnet:
+                    magnet = dl_url
+                if magnet.startswith("magnet:"):
+                    try:
+                        data = torbox.add_magnet(magnet)
+                        torbox_id = (data.get("torrent_id") or data.get("id")
+                                     or data.get("torrent_db_id"))
+                        db.upsert_album(row["artist"], row["album"],
+                                        status="submitted",
+                                        torbox_id=torbox_id, retry_count=0)
+                        auto_accepted += 1
+                        accepted_one = True
+                        _log(f"  Auto-accepted: {r.title} "
+                             f"({r.seeders} seeds)")
+                        time.sleep(2)
+                        break
+                    except Exception:
+                        pass
+
+        if not accepted_one:
+            for r in best_candidates[:3]:
                 db.add_review_candidate(
                     artist=row["artist"], album=row["album"],
                     title=r.title, magnet_url=r.magnet_url,
                     download_url=r.download_url, size=r.size,
                     seeders=r.seeders, indexer=r.indexer,
                 )
-            if results:
-                break
+            queued += 1
+
         searched += 1
-        if searched >= 50:
-            break
+
+    if auto_accepted:
+        _log(f"Auto-accepted {auto_accepted} albums from review search.")
+    if queued:
+        _log(f"Queued {queued} ambiguous albums for manual review.")
 
 
 def _normalize(s: str) -> str:
