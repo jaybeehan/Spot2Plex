@@ -362,11 +362,14 @@ def create_app(cfg: Config | None = None) -> Flask:
         row = dict(row)
         magnet = row.get("magnet_url") or ""
         download = row.get("download_url") or ""
+        if download.startswith("magnet:") and not magnet:
+            magnet = download
+            download = ""
         torbox = TorboxClient(cfg.torbox_api_key)
         prowlarr = ProwlarrClient(cfg.prowlarr_url, cfg.prowlarr_api_key)
         data = None
         try:
-            if magnet:
+            if magnet.startswith("magnet:"):
                 data = torbox.add_magnet(magnet)
             elif download:
                 resp = prowlarr.session.get(download, allow_redirects=True,
