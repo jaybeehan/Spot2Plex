@@ -974,6 +974,12 @@ def _wait_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config,
         _log(f"  Could not list TorBox torrents: {e}")
 
     while pending and time.time() < deadline:
+        try:
+            torrent_list = torbox.list_torrents()
+            torrent_by_id = {t.get("id"): t for t in torrent_list} if torrent_list else {}
+        except Exception:
+            torrent_by_id = {}
+
         details = []
         ready = downloading = stalled = 0
         for (artist, album) in list(pending):
@@ -1009,11 +1015,13 @@ def _wait_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config,
                 del pending[(artist, album)]
                 continue
 
-            try:
-                info = torbox.get_torrent(tid)
-            except Exception as e:
-                _log(f"  Error checking {artist} — {album}: {e}")
-                continue
+            info = torrent_by_id.get(tid)
+            if not info:
+                try:
+                    info = torbox.get_torrent(tid)
+                except Exception as e:
+                    _log(f"  Error checking {artist} — {album}: {e}")
+                    continue
 
             state = (info.get("download_state") or "").lower()
             label = f"{artist} — {album}"
@@ -1071,10 +1079,12 @@ def _check_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config):
     _log(f"Checking {len(pending)} pending albums on TorBox ...")
 
     torrent_list = None
+    torrent_by_id = {}
     try:
         torrent_list = torbox.list_torrents()
         if torrent_list:
             _log(f"  TorBox has {len(torrent_list)} torrents")
+            torrent_by_id = {t.get("id"): t for t in torrent_list}
     except Exception:
         pass
 
@@ -1110,12 +1120,14 @@ def _check_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config):
         if not tid:
             no_tid += 1
             continue
-        try:
-            info = torbox.get_torrent(tid)
-        except Exception:
-            db.upsert_album(row["artist"], row["album"], torbox_id=None)
-            no_tid += 1
-            continue
+        info = torrent_by_id.get(tid)
+        if not info:
+            try:
+                info = torbox.get_torrent(tid)
+            except Exception:
+                db.upsert_album(row["artist"], row["album"], torbox_id=None)
+                no_tid += 1
+                continue
         state = (info.get("download_state") or "").lower()
         progress = info.get("progress", 0)
         seeds = info.get("seeds", 0)
