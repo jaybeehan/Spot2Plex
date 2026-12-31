@@ -416,43 +416,50 @@ def create_app(cfg: Config | None = None) -> Flask:
             stream_url = pencari.get_stream_url(pencari_id)
             if not stream_url:
                 return jsonify(ok=False, error="No stream URL"), 400
-            tracks = db.conn.execute(
-                "SELECT * FROM tracks WHERE artist=? AND album=? AND status='pending'",
-                (artist, album),
-            ).fetchall()
-            if not tracks:
+            desc = data.get("description", "")
+            ext = ".flac"
+            if "MP3" in desc:
+                ext = ".mp3"
+            elif "M4A" in desc:
+                ext = ".m4a"
+            if artist and album:
                 tracks = db.conn.execute(
-                    "SELECT * FROM tracks WHERE artist=? AND album=?",
+                    "SELECT * FROM tracks WHERE artist=? AND album=? AND status='pending'",
                     (artist, album),
                 ).fetchall()
-            if tracks:
-                t = dict(tracks[0])
-                track_name = t.get("track_name", album)
-                desc = data.get("description", "")
-                ext = ".flac"
-                if "MP3" in desc:
-                    ext = ".mp3"
-                elif "M4A" in desc:
-                    ext = ".m4a"
-                with tempfile.TemporaryDirectory() as tmpdir:
-                    dest = os.path.join(tmpdir, f"{track_name}{ext}")
-                    pencari.download(stream_url, dest)
-                    organize_file(dest, cfg.music_dir,
-                                  fallback_artist=artist,
-                                  fallback_album=album)
-                    db.conn.execute(
-                        "UPDATE tracks SET status='downloaded' WHERE spotify_uri=?",
-                        (t["spotify_uri"],),
-                    )
-                    db.conn.commit()
-                remaining = db.conn.execute(
-                    "SELECT COUNT(*) c FROM tracks WHERE artist=? AND album=? AND status='pending'",
-                    (artist, album),
-                ).fetchone()
-                if remaining and remaining["c"] == 0:
-                    db.upsert_album(artist, album, status="done")
-                return jsonify(ok=True)
-            return jsonify(ok=False, error="No tracks found"), 400
+                if not tracks:
+                    tracks = db.conn.execute(
+                        "SELECT * FROM tracks WHERE artist=? AND album=?",
+                        (artist, album),
+                    ).fetchall()
+                if tracks:
+                    t = dict(tracks[0])
+                    track_name = t.get("track_name", album)
+                    with tempfile.TemporaryDirectory() as tmpdir:
+                        dest = os.path.join(tmpdir, f"{track_name}{ext}")
+                        pencari.download(stream_url, dest)
+                        organize_file(dest, cfg.music_dir,
+                                      fallback_artist=artist,
+                                      fallback_album=album)
+                        db.conn.execute(
+                            "UPDATE tracks SET status='downloaded' WHERE spotify_uri=?",
+                            (t["spotify_uri"],),
+                        )
+                        db.conn.commit()
+                    remaining = db.conn.execute(
+                        "SELECT COUNT(*) c FROM tracks WHERE artist=? AND album=? AND status='pending'",
+                        (artist, album),
+                    ).fetchone()
+                    if remaining and remaining["c"] == 0:
+                        db.upsert_album(artist, album, status="done")
+                    return jsonify(ok=True)
+                return jsonify(ok=False, error="No tracks found"), 400
+            name = data.get("name", "download")
+            with tempfile.TemporaryDirectory() as tmpdir:
+                dest = os.path.join(tmpdir, f"{name}{ext}")
+                pencari.download(stream_url, dest)
+                organize_file(dest, cfg.music_dir)
+            return jsonify(ok=True)
         except Exception as e:
             return jsonify(ok=False, error=str(e)[:100]), 500
 
@@ -503,8 +510,9 @@ def create_app(cfg: Config | None = None) -> Flask:
                 return jsonify(ok=False, error="Could not get magnet"), 400
             torbox_id = (result_data.get("torrent_id") or result_data.get("id")
                          or result_data.get("torrent_db_id"))
-            db.upsert_album(artist, album, status="submitted",
-                            torbox_id=torbox_id, retry_count=0)
+            if artist and album:
+                db.upsert_album(artist, album, status="submitted",
+                                torbox_id=torbox_id, retry_count=0)
             return jsonify(ok=True)
         except Exception as e:
             return jsonify(ok=False, error=str(e)[:100]), 500
