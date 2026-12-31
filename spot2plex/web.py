@@ -1247,7 +1247,16 @@ def _pencari_download_album(pencari: "PencariClient", db: TrackDB,
             dest = os.path.join(tmpdir, fname)
             try:
                 _log(f"  PencariMusic: downloading {first_artist} - {track_name}")
+                t0 = time.time()
                 pencari.download(stream_url, dest)
+                elapsed = time.time() - t0
+                size_bytes = os.path.getsize(dest)
+                if elapsed > 0:
+                    speed = size_bytes / elapsed
+                    if speed >= 1_000_000:
+                        _log(f"    {size_bytes // 1_000_000}MB in {elapsed:.1f}s ({speed / 1_000_000:.1f} MB/s)")
+                    else:
+                        _log(f"    {size_bytes // 1_000}KB in {elapsed:.1f}s ({speed / 1_000:.0f} KB/s)")
                 organize_file(dest, cfg.music_dir,
                               fallback_artist=artist,
                               fallback_album=album)
