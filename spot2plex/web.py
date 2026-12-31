@@ -670,28 +670,58 @@ def create_app(cfg: Config | None = None) -> Flask:
         from . import __version__
         q = request.args.get("q", "").strip()
         artists = []
+        source = request.args.get("src", "")
         if q:
-            sp = _spotify()
             tokens = db.get_spotify_tokens()
-            if tokens:
+            if source != "mb" and tokens:
+                sp = _spotify()
                 sp.access_token = tokens["access_token"]
                 sp.refresh_token = tokens["refresh_token"]
                 try:
                     artists = sp.search_artists(q)
                     db.save_spotify_tokens(sp.access_token, sp.refresh_token)
+                    source = "spotify"
+                except Exception:
+                    source = "mb"
+            if not artists or source == "mb":
+                from .musicbrainz import MusicBrainzClient
+                mb = MusicBrainzClient()
+                try:
+                    artists = mb.search_artists(q)
+                    source = "mb"
                 except Exception:
                     pass
         return render_template("explore.html", query=q, artists=artists,
-                               version=__version__)
+                               source=source, version=__version__)
 
     @app.route("/explore/artist/<artist_id>")
     def explore_artist(artist_id):
         from . import __version__
+        source = request.args.get("src", "")
+        if source == "mb" or (len(artist_id) == 36 and "-" in artist_id):
+            from .musicbrainz import MusicBrainzClient
+            mb = MusicBrainzClient()
+            try:
+                albums = mb.get_artist_albums(artist_id)
+            except Exception as e:
+                flash(f"MusicBrainz error: {e}", "error")
+                return redirect(url_for("explore"))
+            return render_template("explore_artist.html", albums=albums,
+                                   artist_id=artist_id, source="mb",
+                                   version=__version__)
         sp = _spotify()
         tokens = db.get_spotify_tokens()
         if not tokens:
-            flash("Connect Spotify first.", "error")
-            return redirect(url_for("index"))
+            from .musicbrainz import MusicBrainzClient
+            mb = MusicBrainzClient()
+            try:
+                albums = mb.get_artist_albums(artist_id)
+            except Exception as e:
+                flash(f"MusicBrainz error: {e}", "error")
+                return redirect(url_for("explore"))
+            return render_template("explore_artist.html", albums=albums,
+                                   artist_id=artist_id, source="mb",
+                                   version=__version__)
         sp.access_token = tokens["access_token"]
         sp.refresh_token = tokens["refresh_token"]
         try:
@@ -701,10 +731,20 @@ def create_app(cfg: Config | None = None) -> Flask:
             flash(f"Spotify error: {e}", "error")
             return redirect(url_for("explore"))
         return render_template("explore_artist.html", albums=albums,
-                               artist_id=artist_id, version=__version__)
+                               artist_id=artist_id, source="spotify",
+                               version=__version__)
 
     @app.route("/explore/album/<album_id>")
     def explore_album(album_id):
+        source = request.args.get("src", "")
+        if source == "mb" or (len(album_id) == 36 and "-" in album_id):
+            from .musicbrainz import MusicBrainzClient
+            mb = MusicBrainzClient()
+            try:
+                tracks = mb.get_album_tracks(album_id)
+            except Exception as e:
+                return jsonify(error=str(e)), 500
+            return jsonify(tracks=tracks)
         sp = _spotify()
         tokens = db.get_spotify_tokens()
         if not tokens:

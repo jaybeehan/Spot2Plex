@@ -55,7 +55,7 @@
   {% for a in albums %}
   <div class="card" onclick="toggleAlbum(this, '{{ a.id }}')" id="card-{{ a.id }}">
     <div class="album-row">
-      {% if a.image %}<img src="{{ a.image }}" alt="">{% else %}<div style="width:48px;height:48px;background:var(--border);border-radius:4px"></div>{% endif %}
+      {% if a.image %}<img src="{{ a.image }}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='block'"><div style="width:48px;height:48px;background:var(--border);border-radius:4px;display:none"></div>{% else %}<div style="width:48px;height:48px;background:var(--border);border-radius:4px"></div>{% endif %}
       <div class="album-info">
         <div class="album-name">{{ a.name }}</div>
         <div class="album-meta">{{ a.year }} · {{ a.total_tracks }} tracks · {{ a.type }}</div>
@@ -87,7 +87,8 @@ function toggleAlbum(card, albumId) {
   if (loaded[albumId]) return;
   loaded[albumId] = true;
 
-  fetch('/explore/album/' + albumId)
+  var src = '{{ source|default("") }}';
+  fetch('/explore/album/' + albumId + (src ? '?src='+src : ''))
     .then(function(r) { return r.json(); })
     .then(function(d) {
       if (d.error) { el.innerHTML = '<div style="color:var(--red)">'+d.error+'</div>'; return; }
