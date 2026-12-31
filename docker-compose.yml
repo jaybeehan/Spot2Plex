@@ -17,6 +17,7 @@ services:
       - net.ipv6.conf.all.disable_ipv6=1
     ports:
       - "5155:5000"   # Spot2Plex web UI
+      - "8088:8088"   # PencariMusic
     restart: unless-stopped
 
   prowlarr:
@@ -67,6 +68,22 @@ services:
       - "com.centurylinklabs.watchtower.scope=spot2plex"
     restart: unless-stopped
 
+  pencarimovie:
+    image: ghcr.io/aiskendi/pencarimovie-server:latest
+    network_mode: service:gluetun
+    depends_on:
+      gluetun:
+        condition: service_healthy
+    volumes:
+      - pencarimovie-data:/data
+    environment:
+      - SERVER_PASSWORD=${PENCARI_PASSWORD}
+      - TZ=${TZ:-America/Denver}
+      - BOT_TOKEN=${PENCARI_BOT_TOKEN}
+    labels:
+      - "com.centurylinklabs.watchtower.scope=spot2plex"
+    restart: unless-stopped
+
   spot2plex:
     image: ghcr.io/jaybeehan/spot2plex:latest
     labels:
@@ -85,8 +102,11 @@ services:
       - SPOTIFY_CLIENT_ID=${SPOTIFY_CLIENT_ID}
       - SPOTIFY_CLIENT_SECRET=${SPOTIFY_CLIENT_SECRET}
       - SPOTIFY_REDIRECT_URI=${SPOTIFY_REDIRECT_URI:-http://localhost:5155/callback}
-      - PENCARI_URL=${PENCARI_URL:-}
+      - PENCARI_URL=http://localhost:8088
     volumes:
       - ./data:/app/data
       - ./Liked:/Liked
     restart: unless-stopped
+
+volumes:
+  pencarimovie-data:
