@@ -121,7 +121,8 @@ function accept(btn, id) {
         card.querySelectorAll('button').forEach(function(b) { b.disabled = true; });
         setTimeout(function() { card.style.display = 'none'; updateCount(); }, 600);
       } else {
-        btn.textContent = d.error || 'Error';
+        var msg = d.error || 'Error';
+        btn.textContent = msg.length > 30 ? msg.slice(0, 30) + '…' : msg;
         btn.style.color = '#e54545';
       }
     });

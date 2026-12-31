@@ -392,18 +392,36 @@ def create_app(cfg: Config | None = None) -> Flask:
             if magnet.startswith("magnet:"):
                 data = torbox.add_magnet(magnet)
             elif download:
-                resp = prowlarr.session.get(download, allow_redirects=True,
+                resp = prowlarr.session.get(download, allow_redirects=False,
                                             timeout=30)
-                content = resp.content
-                text = content[:200].decode("utf-8", errors="ignore").strip()
-                if text.startswith("magnet:"):
-                    data = torbox.add_magnet(text)
+                if resp.status_code in (301, 302, 303, 307, 308):
+                    loc = resp.headers.get("Location", "")
+                    if loc.startswith("magnet:"):
+                        data = torbox.add_magnet(loc)
+                    else:
+                        resp = prowlarr.session.get(loc, timeout=30)
+                        resp.raise_for_status()
+                        content = resp.content
+                        text = content[:200].decode("utf-8", errors="ignore").strip()
+                        if text.startswith("magnet:"):
+                            data = torbox.add_magnet(text)
+                        else:
+                            h = _hash_from_torrent(content)
+                            if h:
+                                data = torbox.add_magnet(f"magnet:?xt=urn:btih:{h}")
+                            elif resp.ok:
+                                data = torbox.add_torrent_file(content)
                 else:
-                    h = _hash_from_torrent(content)
-                    if h:
-                        data = torbox.add_magnet(f"magnet:?xt=urn:btih:{h}")
-                    elif resp.ok:
-                        data = torbox.add_torrent_file(content)
+                    content = resp.content
+                    text = content[:200].decode("utf-8", errors="ignore").strip()
+                    if text.startswith("magnet:"):
+                        data = torbox.add_magnet(text)
+                    else:
+                        h = _hash_from_torrent(content)
+                        if h:
+                            data = torbox.add_magnet(f"magnet:?xt=urn:btih:{h}")
+                        elif resp.ok:
+                            data = torbox.add_torrent_file(content)
         except Exception as e:
             return jsonify(ok=False, error=str(e)), 500
         if data is None:
