@@ -1394,6 +1394,9 @@ def _normalize(s: str) -> str:
     import re
     s = s.lower().strip()
     s = re.sub(r"\(.*?\)|\[.*?\]", "", s)
+    s = re.sub(r"\s*-\s*(single version|(\d{4}\s+)?remaster(ed)?(\s+\d{4})?"
+               r"|deluxe(?: edition)?|bonus track|live|mono|stereo"
+               r"|radio edit|album version|original mix|feat\.?.*)", "", s)
     s = re.sub(r"[^a-z0-9 ]", " ", s)
     return " ".join(s.split())
 
