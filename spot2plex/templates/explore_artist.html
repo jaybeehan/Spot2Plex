@@ -53,7 +53,7 @@
   <p style="margin-bottom:1rem"><a href="/explore">&larr; Back to search</a></p>
 
   {% for a in albums %}
-  <div class="card" onclick="toggleAlbum(this, '{{ a.id }}')" id="card-{{ a.id }}">
+  <div class="card" onclick="toggleAlbum(this, '{{ a.id }}', '{{ a.name | e }}')" id="card-{{ a.id }}">
     <div class="album-row">
       {% if a.image %}<img src="{{ a.image }}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='block'"><div style="width:48px;height:48px;background:var(--border);border-radius:4px;display:none"></div>{% else %}<div style="width:48px;height:48px;background:var(--border);border-radius:4px"></div>{% endif %}
       <div class="album-info">
@@ -75,7 +75,7 @@
 <script>
 var loaded = {};
 
-function toggleAlbum(card, albumId) {
+function toggleAlbum(card, albumId, albumName) {
   var el = document.getElementById('tracks-' + albumId);
   if (el.classList.contains('show')) {
     el.classList.remove('show');
@@ -87,7 +87,12 @@ function toggleAlbum(card, albumId) {
   if (loaded[albumId]) return;
   loaded[albumId] = true;
 
-  fetch('/explore/album/' + albumId)
+  var artistName = '{{ artist_name | default("") | e }}';
+  var params = '';
+  if (albumName) params += '&album=' + encodeURIComponent(albumName);
+  if (artistName) params += '&artist=' + encodeURIComponent(artistName);
+  if (params) params = '?' + params.substring(1);
+  fetch('/explore/album/' + albumId + params)
     .then(function(r) { return r.json(); })
     .then(function(d) {
       if (d.error) { el.innerHTML = '<div style="color:var(--red)">'+d.error+'</div>'; return; }

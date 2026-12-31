@@ -700,56 +700,83 @@ def create_app(cfg: Config | None = None) -> Flask:
     def explore_artist(artist_id):
         from . import __version__
         from .musicbrainz import MusicBrainzClient
+        artist_name = request.args.get("name", "")
         is_mb_id = len(artist_id) == 36 and "-" in artist_id
+        albums = None
+        source = ""
         if is_mb_id:
             mb = MusicBrainzClient()
             try:
                 albums = mb.get_artist_albums(artist_id)
+                source = "mb"
             except Exception:
-                flash("MusicBrainz is temporarily unavailable. Try again shortly.", "error")
-                return redirect(url_for("explore"))
-            return render_template("explore_artist.html", albums=albums,
-                                   artist_id=artist_id, source="mb",
-                                   version=__version__)
-        tokens = db.get_spotify_tokens()
-        if not tokens:
-            flash("Could not load artist. Try again.", "error")
-            return redirect(url_for("explore"))
-        sp = _spotify()
-        sp.access_token = tokens["access_token"]
-        sp.refresh_token = tokens["refresh_token"]
-        try:
-            albums = sp.get_artist_albums(artist_id)
-            db.save_spotify_tokens(sp.access_token, sp.refresh_token)
-        except Exception:
-            flash("Could not load artist. Try again.", "error")
+                pass
+        if albums is None:
+            tokens = db.get_spotify_tokens()
+            if tokens:
+                sp = _spotify()
+                sp.access_token = tokens["access_token"]
+                sp.refresh_token = tokens["refresh_token"]
+                try:
+                    if is_mb_id and artist_name:
+                        results = sp.search_artists(artist_name, limit=1)
+                        if results:
+                            albums = sp.get_artist_albums(results[0]["id"])
+                    else:
+                        albums = sp.get_artist_albums(artist_id)
+                    db.save_spotify_tokens(sp.access_token, sp.refresh_token)
+                    source = "spotify"
+                except Exception:
+                    pass
+        if albums is None:
+            flash("Could not load artist. MusicBrainz and Spotify are both unavailable.", "error")
             return redirect(url_for("explore"))
         return render_template("explore_artist.html", albums=albums,
-                               artist_id=artist_id, source="spotify",
-                               version=__version__)
+                               artist_id=artist_id, source=source,
+                               artist_name=artist_name, version=__version__)
 
     @app.route("/explore/album/<album_id>")
     def explore_album(album_id):
         is_mb_id = len(album_id) == 36 and "-" in album_id
+        tracks = None
         if is_mb_id:
             from .musicbrainz import MusicBrainzClient
             mb = MusicBrainzClient()
             try:
                 tracks = mb.get_album_tracks(album_id)
-            except Exception as e:
-                return jsonify(error="MusicBrainz temporarily unavailable"), 503
-            return jsonify(tracks=tracks)
-        sp = _spotify()
-        tokens = db.get_spotify_tokens()
-        if not tokens:
-            return jsonify(error="Not connected to Spotify"), 401
-        sp.access_token = tokens["access_token"]
-        sp.refresh_token = tokens["refresh_token"]
-        try:
-            tracks = sp.get_album_tracks(album_id)
-            db.save_spotify_tokens(sp.access_token, sp.refresh_token)
-        except Exception as e:
-            return jsonify(error=str(e)), 500
+            except Exception:
+                pass
+        if tracks is None and not is_mb_id:
+            sp = _spotify()
+            tokens = db.get_spotify_tokens()
+            if tokens:
+                sp.access_token = tokens["access_token"]
+                sp.refresh_token = tokens["refresh_token"]
+                try:
+                    tracks = sp.get_album_tracks(album_id)
+                    db.save_spotify_tokens(sp.access_token, sp.refresh_token)
+                except Exception:
+                    pass
+        if tracks is None:
+            album_name = request.args.get("album", "")
+            artist_name = request.args.get("artist", "")
+            if album_name and artist_name:
+                tokens = db.get_spotify_tokens()
+                if tokens:
+                    sp = _spotify()
+                    sp.access_token = tokens["access_token"]
+                    sp.refresh_token = tokens["refresh_token"]
+                    try:
+                        data = sp._get("/search", q=f"album:{album_name} artist:{artist_name}",
+                                       type="album", limit=1)
+                        items = (data.get("albums") or {}).get("items", [])
+                        if items:
+                            tracks = sp.get_album_tracks(items[0]["id"])
+                            db.save_spotify_tokens(sp.access_token, sp.refresh_token)
+                    except Exception:
+                        pass
+        if tracks is None:
+            return jsonify(error="Could not load tracks. Try again shortly."), 503
         return jsonify(tracks=tracks)
 
     @app.route("/explore/add-tracks", methods=["POST"])

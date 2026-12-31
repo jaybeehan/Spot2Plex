@@ -54,7 +54,7 @@
   {% if artists %}
   <div class="card">
     {% for a in artists %}
-    <a href="/explore/artist/{{ a.id }}" class="artist" style="text-decoration:none; color:var(--text);">
+    <a href="/explore/artist/{{ a.id }}?name={{ a.name | urlencode }}" class="artist" style="text-decoration:none; color:var(--text);">
       {% if a.image %}<img src="{{ a.image }}" alt="">{% else %}<div style="width:56px;height:56px;background:var(--border);border-radius:50%"></div>{% endif %}
       <div class="info">
         <div class="name">{{ a.name }}</div>
