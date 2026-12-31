@@ -68,6 +68,7 @@ def _hash_from_torrent(data: bytes) -> str | None:
 _sync_status: dict = {"running": False, "message": "", "log": []}
 _torbox_status: dict = {"ready": 0, "downloading": 0, "stalled": 0,
                         "total": 0, "details": []}
+_active_downloads: dict = {}
 _sync_lock = threading.Lock()
 
 
@@ -303,6 +304,24 @@ def create_app(cfg: Config | None = None) -> Flask:
     @app.route("/torbox-status")
     def torbox_status_json():
         return jsonify(_torbox_status)
+
+    @app.route("/downloads-status")
+    def downloads_status_json():
+        items = []
+        for d in _active_downloads.values():
+            items.append(d)
+        for t in _torbox_status.get("details", []):
+            items.append({
+                "name": t.get("name", ""),
+                "source": "TorBox",
+                "downloaded": int((t.get("progress", 0)) * t.get("size", 0)),
+                "total": t.get("size", 0),
+                "speed": t.get("speed", 0),
+                "state": t.get("state", ""),
+                "seeds": t.get("seeds", 0),
+                "format": "",
+            })
+        return jsonify({"items": items})
 
     @app.route("/reset-errors", methods=["POST"])
     def reset_errors():
@@ -1246,11 +1265,25 @@ def _pencari_download_album(pencari: "PencariClient", db: TrackDB,
             fname = f"{track_name}{ext}"
             dest = os.path.join(tmpdir, fname)
             try:
-                _log(f"  PencariMusic: downloading {first_artist} - {track_name}")
+                dl_key = f"{first_artist} - {track_name}"
+                _log(f"  PencariMusic: downloading {dl_key}")
+                _active_downloads[dl_key] = {
+                    "name": dl_key, "source": "PencariMusic",
+                    "downloaded": 0, "total": 0, "speed": 0,
+                    "format": ext.lstrip(".").upper(),
+                }
+                def _progress(downloaded, total, speed):
+                    _active_downloads[dl_key] = {
+                        "name": dl_key, "source": "PencariMusic",
+                        "downloaded": downloaded, "total": total,
+                        "speed": speed,
+                        "format": ext.lstrip(".").upper(),
+                    }
                 t0 = time.time()
-                pencari.download(stream_url, dest)
+                pencari.download(stream_url, dest, progress_cb=_progress)
                 elapsed = time.time() - t0
                 size_bytes = os.path.getsize(dest)
+                _active_downloads.pop(dl_key, None)
                 if elapsed > 0:
                     speed = size_bytes / elapsed
                     if speed >= 1_000_000:
@@ -1267,6 +1300,7 @@ def _pencari_download_album(pencari: "PencariClient", db: TrackDB,
                 db.conn.commit()
                 album_found += 1
             except Exception as e:
+                _active_downloads.pop(dl_key, None)
                 _log(f"  PencariMusic download error: {e}")
 
     remaining = db.conn.execute(

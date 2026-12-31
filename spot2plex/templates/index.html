@@ -56,15 +56,19 @@
   .log { max-height: 250px; overflow-y: auto; font-family: monospace; font-size: .8rem;
          color: var(--dim); margin-top: .6rem; white-space: pre-wrap; }
   .connect-bar { display: flex; justify-content: space-between; align-items: center; }
-  .tb-item { margin-bottom:.6rem; }
-  .tb-item .tb-name { font-size:.82rem; margin-bottom:.25rem; display:flex; justify-content:space-between; }
-  .tb-item .tb-name span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:70%; }
-  .tb-item .tb-name .tb-meta { color:var(--dim); font-size:.75rem; white-space:nowrap; }
-  .tb-bar { height:6px; background:var(--bg); border-radius:3px; overflow:hidden; }
-  .tb-bar-fill { height:100%; border-radius:3px; transition:width .3s; }
-  .tb-bar-fill.ready { background:var(--green); }
-  .tb-bar-fill.downloading { background:var(--blue); }
-  .tb-bar-fill.stalled { background:var(--red); }
+  .dl-item { margin-bottom:.6rem; }
+  .dl-item .dl-name { font-size:.82rem; margin-bottom:.25rem; display:flex; justify-content:space-between; gap:.5rem; }
+  .dl-item .dl-name span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; }
+  .dl-item .dl-name .dl-meta { color:var(--dim); font-size:.75rem; white-space:nowrap; }
+  .dl-bar { height:6px; background:var(--bg); border-radius:3px; overflow:hidden; }
+  .dl-bar-fill { height:100%; border-radius:3px; transition:width .3s; }
+  .dl-bar-fill.pencari { background:var(--yellow); }
+  .dl-bar-fill.torbox { background:var(--blue); }
+  .dl-bar-fill.ready { background:var(--green); }
+  .dl-bar-fill.stalled { background:var(--red); }
+  .dl-tag { font-size:.65rem; padding:.1rem .4rem; border-radius:3px; font-weight:600; letter-spacing:.03em; }
+  .dl-tag.pencari { background:#f0c04030; color:var(--yellow); }
+  .dl-tag.torbox { background:#4a9eff30; color:var(--blue); }
 </style>
 </head>
 <body>
@@ -155,17 +159,13 @@
     </form>
   </div>
 
-  <!-- TorBox -->
-  <div class="card" id="torbox-card" style="display:none;">
+  <!-- Active Downloads -->
+  <div class="card" id="downloads-card" style="display:none;">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.8rem;">
-      <h3 style="margin:0">TorBox</h3>
-      <div style="display:flex;gap:1rem;font-size:.85rem;">
-        <span style="color:var(--green)" id="tb-ready-label"></span>
-        <span style="color:var(--blue)" id="tb-dl-label"></span>
-        <span style="color:var(--red)" id="tb-stall-label"></span>
-      </div>
+      <h3 style="margin:0">Active Downloads</h3>
+      <span id="dl-count" style="color:var(--dim);font-size:.85rem;"></span>
     </div>
-    <div id="tb-items" style="max-height:350px;overflow-y:auto;"></div>
+    <div id="dl-items" style="max-height:400px;overflow-y:auto;"></div>
   </div>
 
   <!-- Sync -->
@@ -223,43 +223,50 @@ if (el) el.scrollTop = el.scrollHeight;
 </script>
 {% endif %}
 <script>
-(function(){
-  fetch('/torbox-status').then(function(r){return r.json()}).then(function(d){
-    if(!d.total) return;
-    document.getElementById('torbox-card').style.display='';
-    var rl=document.getElementById('tb-ready-label');
-    var dl=document.getElementById('tb-dl-label');
-    var sl=document.getElementById('tb-stall-label');
-    if(d.ready) rl.textContent=d.ready+' ready';
-    if(d.downloading) dl.textContent=d.downloading+' downloading';
-    if(d.stalled) sl.textContent=d.stalled+' stalled';
-    var el=document.getElementById('tb-items');
+function refreshDownloads(){
+  fetch('/downloads-status').then(function(r){return r.json()}).then(function(d){
+    var items=d.items||[];
+    if(!items.length){document.getElementById('downloads-card').style.display='none';return;}
+    document.getElementById('downloads-card').style.display='';
+    document.getElementById('dl-count').textContent=items.length+' item'+(items.length>1?'s':'');
+    var el=document.getElementById('dl-items');
     var html='';
-    var items=(d.details||[]).sort(function(a,b){
-      var o={stalled:0,downloading:1,ready:2};
-      if(o[a.state]!==o[b.state]) return o[a.state]-o[b.state];
-      return (a.progress||0)-(b.progress||0);
-    });
     items.forEach(function(t){
-      var pct=Math.round((t.progress||0)*100);
-      var meta=pct+'%';
-      if(t.speed>0){
-        var s=t.speed;
-        if(s>=1048576) meta+=' · '+(s/1048576).toFixed(1)+' MB/s';
-        else if(s>=1024) meta+=' · '+(s/1024).toFixed(0)+' KB/s';
-        else meta+=' · '+s+' B/s';
+      var src=t.source||'TorBox';
+      var srcClass=src==='PencariMusic'?'pencari':'torbox';
+      var pct=0;
+      if(t.total>0) pct=Math.round(t.downloaded/t.total*100);
+      var meta='';
+      if(t.state==='stalled'){meta='no seeds';}
+      else if(t.state==='ready'){meta='ready';srcClass='ready';}
+      else{
+        if(t.speed>0){
+          var s=t.speed;
+          if(s>=1048576) meta=(s/1048576).toFixed(1)+' MB/s';
+          else if(s>=1024) meta=Math.round(s/1024)+' KB/s';
+          else meta=Math.round(s)+' B/s';
+        }
+        if(t.total>0){
+          var mb=t.total/1048576;
+          if(meta) meta+=' · ';
+          if(mb>=1) meta+=mb.toFixed(0)+' MB';
+          else meta+=Math.round(t.total/1024)+' KB';
+          if(pct>0&&pct<100) meta+=' · '+pct+'%';
+        }
+        if(t.format) meta+=(meta?' · ':'')+t.format;
+        if(t.seeds) meta+=(meta?' · ':'')+t.seeds+' seeds';
       }
-      if(t.seeds) meta+=' · '+t.seeds+' seeds';
-      if(t.state==='stalled') meta='no seeds';
-      if(t.state==='ready') meta='ready';
-      html+='<div class="tb-item">';
-      html+='<div class="tb-name"><span>'+t.name+'</span><span class="tb-meta">'+meta+'</span></div>';
-      html+='<div class="tb-bar"><div class="tb-bar-fill '+t.state+'" style="width:'+Math.max(pct,2)+'%"></div></div>';
+      html+='<div class="dl-item">';
+      html+='<div class="dl-name"><span>'+t.name+'</span>';
+      html+='<span class="dl-meta"><span class="dl-tag '+srcClass+'">'+src+'</span> '+meta+'</span></div>';
+      html+='<div class="dl-bar"><div class="dl-bar-fill '+srcClass+'" style="width:'+Math.max(pct,2)+'%"></div></div>';
       html+='</div>';
     });
     el.innerHTML=html;
   }).catch(function(){});
-})();
+}
+refreshDownloads();
+setInterval(refreshDownloads,3000);
 </script>
 </body>
 </html>

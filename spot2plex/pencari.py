@@ -38,9 +38,17 @@ class PencariClient:
             return streams[0].get("url")
         return None
 
-    def download(self, stream_url: str, dest: str):
+    def download(self, stream_url: str, dest: str, progress_cb=None):
         resp = self.session.get(stream_url, stream=True, timeout=120)
         resp.raise_for_status()
+        total = int(resp.headers.get("content-length", 0))
+        downloaded = 0
+        t0 = __import__("time").time()
         with open(dest, "wb") as f:
             for chunk in resp.iter_content(8192):
                 f.write(chunk)
+                downloaded += len(chunk)
+                if progress_cb:
+                    elapsed = __import__("time").time() - t0
+                    speed = downloaded / elapsed if elapsed > 0 else 0
+                    progress_cb(downloaded, total, speed)
