@@ -58,7 +58,7 @@
       {% if a.image %}<img src="{{ a.image }}" alt="">{% else %}<div style="width:56px;height:56px;background:var(--border);border-radius:50%"></div>{% endif %}
       <div class="info">
         <div class="name">{{ a.name }}</div>
-        <div class="meta">{{ "{:,}".format(a.followers) }} followers</div>
+        {% if a.followers %}<div class="meta">{{ "{:,}".format(a.followers) }} followers</div>{% endif %}
       </div>
     </a>
     {% endfor %}
