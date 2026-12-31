@@ -170,6 +170,7 @@
     <div class="row">
       <div class="grow">
         <input type="text" id="manual-search-input" placeholder="Search PencariMusic + Prowlarr..."
+               onfocus="if(typeof _searchActive!=='undefined')_searchActive=true;"
                onkeydown="if(event.key==='Enter'){event.preventDefault();manualSearch();}">
       </div>
       <button type="button" class="btn btn-green" onclick="manualSearch()">Search</button>
@@ -236,10 +237,11 @@
 {% if sync_status.running %}
 <script>
 var _searchActive=false;
-var _reloadTimer=setTimeout(function(){
+function _maybeReload(){
   if(!_searchActive) location.reload();
-  else _reloadTimer=setTimeout(arguments.callee, 10000);
-}, 10000);
+  else setTimeout(_maybeReload, 10000);
+}
+setTimeout(_maybeReload, 10000);
 var el = document.getElementById('log');
 if (el) el.scrollTop = el.scrollHeight;
 </script>
