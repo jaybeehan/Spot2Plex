@@ -16,6 +16,7 @@ from .db import TrackDB
 from .prowlarr import ProwlarrClient
 from .torbox import TorboxClient, TorboxError, AUDIO_EXTENSIONS
 from .organizer import organize_file, read_metadata
+from .pencari import PencariClient
 from .spotify import SpotifyClient
 
 def _hash_from_torrent(data: bytes) -> str | None:
@@ -713,6 +714,10 @@ def _run_sync(cfg: Config, db: TrackDB):
         _auto_accept_candidates(cfg, db, torbox)
         _log("Auto-accept pass done.")
 
+        if cfg.pencari_url:
+            _log("Searching PencariMusic for not-found tracks ...")
+            _pencari_fallback(cfg, db)
+
     except Exception as e:
         _log(f"Sync failed: {e}")
     finally:
@@ -1164,6 +1169,107 @@ def _auto_accept_candidates(cfg: Config, db: TrackDB, torbox: TorboxClient):
         _log(f"Auto-accept: {accepted} submitted, "
              f"{dismissed} wrong matches dismissed, "
              f"{skipped} remain for review.")
+
+
+def _pencari_fallback(cfg: Config, db: TrackDB):
+    import re
+    pencari = PencariClient(cfg.pencari_url)
+    rows = db.conn.execute(
+        "SELECT * FROM albums WHERE status IN ('not_found', 'no_link')"
+    ).fetchall()
+    if not rows:
+        _log("  No not-found albums to search.")
+        return
+
+    downloaded = 0
+    searched = 0
+    max_per_sync = 50
+    for row in rows:
+        if searched >= max_per_sync:
+            break
+        row = dict(row)
+        artist, album = row["artist"], row["album"]
+        tracks = db.conn.execute(
+            "SELECT * FROM tracks WHERE artist=? AND album=? AND status='pending'",
+            (artist, album),
+        ).fetchall()
+        if not tracks:
+            continue
+        tracks = [dict(t) for t in tracks]
+
+        first_artist = re.split(r"[;,&]", artist)[0].strip()
+        album_found = 0
+        for t in tracks:
+            track_name = t["track_name"]
+            query = f"{first_artist} {track_name}"
+            try:
+                results = pencari.search(query)
+            except Exception:
+                continue
+
+            norm_artist = _normalize(first_artist)
+            norm_track = _normalize(track_name)
+            best = None
+            for r in results[:10]:
+                norm_name = _normalize(r["name"])
+                if norm_artist in norm_name and norm_track in norm_name:
+                    best = r
+                    break
+                parts = norm_name.split()
+                artist_words = set(norm_artist.split())
+                track_words = set(norm_track.split())
+                if artist_words.issubset(set(parts)) and track_words.issubset(set(parts)):
+                    best = r
+                    break
+            if not best:
+                continue
+
+            try:
+                stream_url = pencari.get_stream_url(best["id"])
+            except Exception:
+                continue
+            if not stream_url:
+                continue
+
+            ext = ".flac"
+            if "MP3" in best.get("description", ""):
+                ext = ".mp3"
+            elif "M4A" in best.get("description", ""):
+                ext = ".m4a"
+
+            with tempfile.TemporaryDirectory() as tmpdir:
+                fname = f"{track_name}{ext}"
+                dest = os.path.join(tmpdir, fname)
+                try:
+                    _log(f"  PencariMusic: downloading {first_artist} - {track_name}")
+                    pencari.download(stream_url, dest)
+                    organize_file(dest, cfg.music_dir,
+                                  fallback_artist=artist,
+                                  fallback_album=album)
+                    db.conn.execute(
+                        "UPDATE tracks SET status='done' WHERE id=?",
+                        (t["id"],),
+                    )
+                    db.conn.commit()
+                    album_found += 1
+                    downloaded += 1
+                except Exception as e:
+                    _log(f"  PencariMusic download error: {e}")
+
+        remaining = db.conn.execute(
+            "SELECT COUNT(*) c FROM tracks WHERE artist=? AND album=? AND status='pending'",
+            (artist, album),
+        ).fetchone()
+        if remaining and remaining["c"] == 0:
+            db.upsert_album(artist, album, status="done")
+            _log(f"  Completed via PencariMusic: {artist} — {album}")
+        elif album_found > 0:
+            _log(f"  PencariMusic: got {album_found}/{len(tracks)} tracks "
+                 f"for {artist} — {album}")
+        searched += 1
+
+    if downloaded:
+        _log(f"PencariMusic: downloaded {downloaded} tracks.")
 
 
 def _normalize(s: str) -> str:

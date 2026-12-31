@@ -13,3 +13,4 @@ class Config:
         self.spotify_client_secret = os.environ.get("SPOTIFY_CLIENT_SECRET", "")
         self.spotify_redirect_uri = os.environ.get(
             "SPOTIFY_REDIRECT_URI", "http://localhost:5000/callback")
+        self.pencari_url = os.environ.get("PENCARI_URL", "")
