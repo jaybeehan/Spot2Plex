@@ -1212,6 +1212,14 @@ def _retry_stalled(db: TrackDB, torbox: TorboxClient,
         return
 
     _log(f"\nRetrying up to {max_retry} of {len(rows)} stalled albums (>{stall_hours}h) ...")
+    torrent_by_id = {}
+    try:
+        tlist = torbox.list_torrents()
+        if tlist:
+            torrent_by_id = {t.get("id"): t for t in tlist}
+    except Exception:
+        pass
+
     retried = 0
     for row in rows:
         if retried >= max_retry:
@@ -1220,7 +1228,7 @@ def _retry_stalled(db: TrackDB, torbox: TorboxClient,
         tid = row.get("torbox_id")
         if tid:
             try:
-                info = torbox.get_torrent(tid)
+                info = torrent_by_id.get(tid) or torbox.get_torrent(tid)
                 progress = info.get("progress", 0)
                 seeds = info.get("seeds", 0)
                 state = (info.get("download_state") or "").lower()
