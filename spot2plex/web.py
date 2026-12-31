@@ -777,6 +777,7 @@ def _wait_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config,
                        albums: list[tuple[str, str]], timeout: int = 1800):
     deadline = time.time() + timeout
     pending = {a: True for a in albums}
+    logged_stalled = set()
 
     torrent_list = None
     try:
@@ -836,13 +837,26 @@ def _wait_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config,
                 del pending[(artist, album)]
             else:
                 progress = info.get("progress", 0)
-                _log(f"  {artist} — {album}: {state} ({progress:.0%})")
+                seeds = info.get("seeds", 0)
+                key = (artist, album)
+                if progress < 0.01 and seeds == 0:
+                    if key not in logged_stalled:
+                        _log(f"  {artist} — {album}: stalled (no seeds) (0%)")
+                        logged_stalled.add(key)
+                else:
+                    logged_stalled.discard(key)
+                    _log(f"  {artist} — {album}: {state} ({progress:.0%})")
 
         if pending:
             time.sleep(30)
 
     if pending:
-        _log(f"{len(pending)} albums still downloading — sync again later.")
+        stalled_count = len(logged_stalled & set(pending.keys()))
+        active = len(pending) - stalled_count
+        msg = f"{len(pending)} albums still in progress"
+        if stalled_count:
+            msg += f" ({stalled_count} stalled)"
+        _log(msg + " — sync again later.")
 
 
 def _check_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config):
