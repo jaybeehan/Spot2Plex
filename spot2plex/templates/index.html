@@ -103,7 +103,6 @@
     {% endif %}
     <div class="stat"><div class="n">{{ stats.errors }}</div><div class="l">Errors</div></div>
   </div>
-  {% if stats.not_found > 0 or stats.errors > 0 or stats.downloaded > 0 %}
   <div style="display:flex;gap:.5rem;margin-bottom:1.2rem;flex-wrap:wrap;">
     {% if stats.not_found > 0 %}
     <form method="post" action="/reset-not-found"><button class="btn btn-outline" style="font-size:.8rem;padding:.3rem .8rem;">Retry Not Found</button></form>
@@ -114,8 +113,8 @@
     {% if stats.downloaded > 0 %}
     <form method="post" action="/reset-downloaded" onsubmit="return confirm('Reset all downloaded albums to pending? Delete files from Liked folder first.')"><button class="btn btn-red" style="font-size:.8rem;padding:.3rem .8rem;">Reset Downloads</button></form>
     {% endif %}
+    <form method="post" action="/clean-torbox" onsubmit="return confirm('Delete completed/stalled torrents from TorBox?')"><button class="btn btn-outline" style="font-size:.8rem;padding:.3rem .8rem;">Clean TorBox</button></form>
   </div>
-  {% endif %}
 
   <!-- Spotify Connection -->
   <div class="card">

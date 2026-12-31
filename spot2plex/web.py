@@ -543,6 +543,27 @@ def create_app(cfg: Config | None = None) -> Flask:
         flash("Playlist removed.", "success")
         return redirect(url_for("index"))
 
+    @app.route("/clean-torbox", methods=["POST"])
+    def clean_torbox():
+        torbox = TorboxClient(cfg.torbox_api_key)
+        try:
+            torrents = torbox.list_torrents()
+        except Exception as e:
+            flash(f"Error listing torrents: {e}", "error")
+            return redirect(url_for("index"))
+        deleted = 0
+        for t in torrents:
+            state = (t.get("download_state") or "").lower()
+            if state in ("completed", "done", "uploading", "seeding",
+                         "cached", "paused", "stalled"):
+                try:
+                    torbox.delete_torrent(t["id"])
+                    deleted += 1
+                except Exception:
+                    pass
+        flash(f"Cleaned {deleted} torrents from TorBox ({len(torrents) - deleted} remaining).", "success")
+        return redirect(url_for("index"))
+
     @app.route("/review")
     def review():
         from . import __version__
@@ -1759,6 +1780,12 @@ def _download_album(db: TrackDB, torbox: TorboxClient, cfg: Config,
     for t in wanted_tracks:
         db.mark_track_downloaded(t["spotify_uri"], "")
     db.upsert_album(artist, album, status="done")
+
+    if tid:
+        try:
+            torbox.delete_torrent(tid)
+        except Exception:
+            pass
 
     try:
         for leftover in Path(tmpdir).iterdir():
