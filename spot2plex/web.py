@@ -1226,7 +1226,7 @@ def _pencari_download_album(pencari: "PencariClient", db: TrackDB,
             if artist_words.issubset(set(parts)) and track_words.issubset(set(parts)):
                 best = r
                 break
-        if not best:
+        if not best or not best.get("id"):
             continue
 
         try:
