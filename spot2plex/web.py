@@ -786,6 +786,8 @@ def _wait_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config,
         _log(f"  Could not list TorBox torrents: {e}")
 
     while pending and time.time() < deadline:
+        details = []
+        ready = downloading = stalled = 0
         for (artist, album) in list(pending):
             row = db.conn.execute(
                 "SELECT torbox_id FROM albums WHERE artist=? AND album=?",
@@ -826,26 +828,41 @@ def _wait_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config,
                 continue
 
             state = (info.get("download_state") or "").lower()
+            label = f"{artist} — {album}"
+            size = info.get("size", 0)
             if state in ("completed", "done", "uploading", "seeding",
                          "cached"):
-                _log(f"  Ready: {artist} — {album}")
+                ready += 1
+                _log(f"  Ready: {label}")
                 _download_album(db, torbox, cfg, artist, album, info)
                 del pending[(artist, album)]
             elif state in ("error", "failed", "dead"):
-                _log(f"  Failed: {artist} — {album} ({state})")
+                _log(f"  Failed: {label} ({state})")
                 db.upsert_album(artist, album, status="error")
                 del pending[(artist, album)]
             else:
                 progress = info.get("progress", 0)
                 seeds = info.get("seeds", 0)
+                speed = info.get("download_speed", 0)
                 key = (artist, album)
                 if progress < 0.01 and seeds == 0:
+                    stalled += 1
+                    details.append({"name": label, "state": "stalled",
+                                    "progress": progress, "size": size})
                     if key not in logged_stalled:
-                        _log(f"  {artist} — {album}: stalled (no seeds) (0%)")
+                        _log(f"  {label}: stalled (no seeds) (0%)")
                         logged_stalled.add(key)
                 else:
+                    downloading += 1
+                    details.append({"name": label, "state": "downloading",
+                                    "progress": progress, "seeds": seeds,
+                                    "speed": speed, "size": size})
                     logged_stalled.discard(key)
-                    _log(f"  {artist} — {album}: {state} ({progress:.0%})")
+                    _log(f"  {label}: {state} ({progress:.0%})")
+
+        _torbox_status.update(ready=ready, downloading=downloading,
+                              stalled=stalled, total=len(pending),
+                              details=details)
 
         if pending:
             time.sleep(30)
