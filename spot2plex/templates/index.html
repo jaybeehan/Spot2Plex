@@ -89,7 +89,13 @@
     <div class="stat"><div class="n">{{ stats.downloaded }}</div><div class="l">Downloaded</div></div>
     <div class="stat"><div class="n">{{ stats.pending }}</div><div class="l">Pending</div></div>
     <div class="stat"><div class="n">{{ stats.submitted }}</div><div class="l">In TorBox</div></div>
+    {% if stats.not_found > 0 %}
+    <a href="/not-found" class="stat" style="text-decoration:none; border-color:var(--red);">
+      <div class="n" style="color:var(--red);">{{ stats.not_found }}</div><div class="l">Not Found</div>
+    </a>
+    {% else %}
     <div class="stat"><div class="n">{{ stats.not_found }}</div><div class="l">Not Found</div></div>
+    {% endif %}
     {% if stats.review > 0 %}
     <a href="/review" class="stat" style="text-decoration:none; border-color:var(--yellow);">
       <div class="n" style="color:var(--yellow);">{{ stats.review }}</div><div class="l">To Review</div>

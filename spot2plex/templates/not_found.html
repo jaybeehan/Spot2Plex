@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spot2Plex — Not Found</title>
+<style>
+  :root { --bg: #0f0f13; --card: #1a1a24; --border: #2a2a3a; --text: #e0e0e8;
+          --dim: #888; --green: #1db954; --green-d: #168d40; --red: #e54545;
+          --blue: #4a9eff; --yellow: #f0c040; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+         background: var(--bg); color: var(--text); line-height: 1.5; padding: 1.5rem; }
+  a { color: var(--green); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 820px; margin: 0 auto; }
+  .header { display: flex; align-items: center; gap: 1rem; margin-bottom: 1.5rem; }
+  .header h1 span { color: var(--green); }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+          padding: 1.2rem; margin-bottom: 1rem; overflow: hidden; }
+  .card.done { opacity: .3; transition: opacity .3s; }
+  .album-title { font-size: 1rem; font-weight: 600; }
+  .album-title .artist { color: var(--green); }
+  .tracks { font-size: .75rem; color: var(--dim); margin: .4rem 0 .6rem;
+            padding: .4rem .6rem; background: var(--bg); border-radius: 4px; }
+  .actions { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
+  .btn { display: inline-block; padding: .4rem .8rem; border: none; border-radius: 6px;
+         font-size: .8rem; cursor: pointer; font-weight: 500; transition: .15s; }
+  .btn-green { background: var(--green); color: #fff; }
+  .btn-green:hover { background: var(--green-d); }
+  .btn-blue { background: var(--blue); color: #fff; }
+  .btn-blue:hover { background: #3a8aef; }
+  .btn-outline { background: transparent; border: 1px solid var(--border); color: var(--dim); }
+  .btn-outline:hover { border-color: var(--red); color: var(--red); }
+  .btn-dismiss { background: transparent; border: 1px solid var(--border); color: var(--dim);
+                 font-size: .75rem; padding: .3rem .6rem; }
+  .btn-dismiss:hover { border-color: var(--red); color: var(--red); }
+  .top-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.2rem; }
+  .count { color: var(--dim); font-size: .9rem; }
+  .search-box { margin-top: .6rem; display: none; }
+  .search-box.open { display: block; }
+  .search-input { width: 100%; padding: .5rem .8rem; background: var(--bg);
+                  border: 1px solid var(--border); border-radius: 6px;
+                  color: var(--text); font-size: .85rem; margin-bottom: .5rem; }
+  .search-input:focus { outline: none; border-color: var(--green); }
+  .search-results { max-height: 300px; overflow-y: auto; }
+  .result { display: flex; justify-content: space-between; align-items: center;
+            padding: .5rem .6rem; background: var(--bg); border-radius: 6px;
+            margin-bottom: .3rem; gap: .6rem; }
+  .r-info { flex: 1; min-width: 0; }
+  .r-title { font-size: .8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .r-meta { font-size: .7rem; color: var(--dim); }
+  .r-tag { font-size: .65rem; padding: .15rem .4rem; border-radius: 3px; font-weight: 600; }
+  .r-tag.pencari { background: #f0c04030; color: var(--yellow); }
+  .r-tag.prowlarr { background: #4a9eff30; color: var(--blue); }
+  .magnet-box { margin-top: .5rem; display: none; }
+  .magnet-box.open { display: flex; gap: .4rem; }
+  .magnet-input { flex: 1; padding: .4rem .6rem; background: var(--bg);
+                  border: 1px solid var(--border); border-radius: 6px;
+                  color: var(--text); font-size: .8rem; }
+  .magnet-input:focus { outline: none; border-color: var(--blue); }
+  .status-msg { font-size: .75rem; margin-top: .4rem; }
+  .status-msg.ok { color: var(--green); }
+  .status-msg.err { color: var(--red); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <h1><span>Spot</span>2<span>Plex</span></h1>
+    <span style="color: var(--dim); font-size: .75rem;">v{{ version }}</span>
+  </div>
+
+  <div class="top-bar">
+    <div>
+      <a href="/" style="font-size:.85rem">&larr; Back</a>
+      <span style="margin-left:1rem; font-weight:600;">Not Found</span>
+    </div>
+    <span class="count" id="album-count">{{ albums|length }} albums</span>
+  </div>
+
+  {% if not albums %}
+  <div class="card">
+    <div style="color:var(--dim); text-align:center; padding:2rem;">
+      Everything has been found!
+    </div>
+  </div>
+  {% endif %}
+
+  {% for a in albums %}
+  <div class="card" id="album-{{ loop.index }}">
+    <div style="display:flex; justify-content:space-between; align-items:start; margin-bottom:.3rem;">
+      <div class="album-title">
+        <span class="artist">{{ a.artist }}</span> — {{ a.album }}
+      </div>
+      <button class="btn-dismiss" onclick="dismiss(this, '{{ a.artist|e }}', '{{ a.album|e }}')">Dismiss</button>
+    </div>
+    {% if a.tracks %}
+    <div class="tracks">Looking for: {{ a.tracks | join(", ") }}</div>
+    {% endif %}
+    <div class="actions">
+      <button class="btn btn-green" onclick="toggleSearch(this)">Search</button>
+      <button class="btn btn-blue" onclick="toggleMagnet(this)">Paste Magnet</button>
+    </div>
+    <div class="search-box">
+      <input class="search-input" type="text"
+             value="{{ a.artist }} {{ a.album }}"
+             onkeydown="if(event.key==='Enter')doSearch(this)"
+             placeholder="Search PencariMusic + Prowlarr...">
+      <div style="display:flex; gap:.3rem; margin-bottom:.5rem;">
+        <button class="btn btn-green" style="font-size:.75rem; padding:.3rem .6rem;"
+                onclick="doSearch(this.parentElement.previousElementSibling)">Search</button>
+      </div>
+      <div class="search-results"></div>
+    </div>
+    <div class="magnet-box">
+      <input class="magnet-input" type="text" placeholder="magnet:?xt=urn:btih:...">
+      <button class="btn btn-blue" onclick="submitMagnet(this)">Submit</button>
+    </div>
+    <div class="status-msg"></div>
+  </div>
+  {% endfor %}
+</div>
+
+<script>
+function toggleSearch(btn) {
+  var box = btn.closest('.card').querySelector('.search-box');
+  box.classList.toggle('open');
+  if (box.classList.contains('open')) {
+    box.querySelector('input').focus();
+  }
+}
+
+function toggleMagnet(btn) {
+  var box = btn.closest('.card').querySelector('.magnet-box');
+  box.classList.toggle('open');
+  if (box.classList.contains('open')) {
+    box.querySelector('input').focus();
+  }
+}
+
+function doSearch(input) {
+  var q = input.value.trim();
+  if (!q) return;
+  var card = input.closest('.card');
+  var results = card.querySelector('.search-results');
+  var artist = card.querySelector('.artist').textContent;
+  var albumEl = card.querySelector('.album-title');
+  var album = albumEl.textContent.replace(artist, '').replace(/^\s*—\s*/, '').trim();
+  results.innerHTML = '<div style="color:var(--dim);font-size:.8rem;padding:.5rem;">Searching...</div>';
+
+  fetch('/not-found/search?q=' + encodeURIComponent(q))
+    .then(function(r) { return r.json(); })
+    .then(function(d) {
+      var html = '';
+      if (d.pencari && d.pencari.length) {
+        d.pencari.forEach(function(r) {
+          html += '<div class="result">';
+          html += '<div class="r-info">';
+          html += '<div class="r-title" title="' + esc(r.name) + '">' + esc(r.name) + '</div>';
+          html += '<div class="r-meta"><span class="r-tag pencari">PencariMusic</span> ' + esc(r.description) + '</div>';
+          html += '</div>';
+          if (r.id) {
+            html += '<button class="btn btn-green" style="font-size:.75rem;padding:.3rem .6rem;" '
+              + 'onclick="submitPencari(this,\'' + esc(artist) + '\',\'' + esc(album) + '\',\''
+              + esc(r.id) + '\',\'' + esc(r.description) + '\')">Download</button>';
+          }
+          html += '</div>';
+        });
+      }
+      if (d.prowlarr && d.prowlarr.length) {
+        d.prowlarr.forEach(function(r) {
+          var mb = r.size ? Math.round(r.size / 1048576) + ' MB' : '';
+          var meta = [mb, (r.seeders||0) + ' seeds', r.indexer].filter(Boolean).join(' · ');
+          html += '<div class="result">';
+          html += '<div class="r-info">';
+          html += '<div class="r-title" title="' + esc(r.title) + '">' + esc(r.title) + '</div>';
+          html += '<div class="r-meta"><span class="r-tag prowlarr">Prowlarr</span> ' + esc(meta) + '</div>';
+          html += '</div>';
+          if (r.seeders > 0) {
+            html += '<button class="btn btn-blue" style="font-size:.75rem;padding:.3rem .6rem;" '
+              + "onclick='submitProwlarr(this,\"" + esc(artist) + '","' + esc(album) + "\","
+              + JSON.stringify(JSON.stringify({magnet_url:r.magnet_url,download_url:r.download_url}))
+              + ")'>Submit</button>";
+          } else {
+            html += '<span style="color:var(--dim);font-size:.7rem;">no seeds</span>';
+          }
+          html += '</div>';
+        });
+      }
+      if (!html) html = '<div style="color:var(--dim);font-size:.8rem;padding:.5rem;">No results</div>';
+      results.innerHTML = html;
+    });
+}
+
+function submitPencari(btn, artist, album, id, desc) {
+  btn.disabled = true;
+  btn.textContent = '...';
+  fetch('/not-found/submit-pencari', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({artist: artist, album: album, id: id, description: desc})
+  }).then(function(r) { return r.json(); })
+    .then(function(d) {
+      if (d.ok) {
+        btn.textContent = 'Done';
+        btn.style.background = 'var(--green)';
+        markDone(btn);
+      } else {
+        btn.textContent = d.error || 'Error';
+        btn.style.background = 'var(--red)';
+      }
+    });
+}
+
+function submitProwlarr(btn, artist, album, dataStr) {
+  btn.disabled = true;
+  btn.textContent = '...';
+  var data = JSON.parse(dataStr);
+  data.artist = artist;
+  data.album = album;
+  fetch('/not-found/submit-prowlarr', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(data)
+  }).then(function(r) { return r.json(); })
+    .then(function(d) {
+      if (d.ok) {
+        btn.textContent = 'Submitted';
+        btn.style.background = 'var(--green)';
+        markDone(btn);
+      } else {
+        btn.textContent = (d.error||'Error').slice(0,30);
+        btn.style.background = 'var(--red)';
+      }
+    });
+}
+
+function submitMagnet(btn) {
+  var card = btn.closest('.card');
+  var input = card.querySelector('.magnet-input');
+  var magnet = input.value.trim();
+  if (!magnet.startsWith('magnet:')) {
+    setStatus(card, 'Not a magnet link', 'err');
+    return;
+  }
+  var artist = card.querySelector('.artist').textContent;
+  var albumEl = card.querySelector('.album-title');
+  var album = albumEl.textContent.replace(artist, '').replace(/^\s*—\s*/, '').trim();
+  btn.disabled = true;
+  btn.textContent = '...';
+  fetch('/not-found/submit-magnet', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({artist: artist, album: album, magnet: magnet})
+  }).then(function(r) { return r.json(); })
+    .then(function(d) {
+      if (d.ok) {
+        btn.textContent = 'Submitted';
+        setStatus(card, 'Submitted to TorBox', 'ok');
+        markDone(btn);
+      } else {
+        btn.textContent = 'Submit';
+        btn.disabled = false;
+        setStatus(card, d.error || 'Error', 'err');
+      }
+    });
+}
+
+function dismiss(btn, artist, album) {
+  btn.disabled = true;
+  fetch('/not-found/dismiss', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({artist: artist, album: album})
+  }).then(function() {
+    markDone(btn);
+  });
+}
+
+function markDone(el) {
+  var card = el.closest('.card');
+  card.classList.add('done');
+  card.querySelectorAll('button').forEach(function(b) { b.disabled = true; });
+  setTimeout(function() { card.style.display = 'none'; updateCount(); }, 800);
+}
+
+function setStatus(card, msg, type) {
+  var el = card.querySelector('.status-msg');
+  el.textContent = msg;
+  el.className = 'status-msg ' + type;
+}
+
+function updateCount() {
+  var visible = document.querySelectorAll('.card:not([style*="display: none"])').length;
+  document.getElementById('album-count').textContent = visible + ' albums';
+}
+
+function esc(s) {
+  if (!s) return '';
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+          .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+</script>
+</body>
+</html>

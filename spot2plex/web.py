@@ -330,13 +330,192 @@ def create_app(cfg: Config | None = None) -> Flask:
         return redirect(url_for("index"))
 
     @app.route("/not-found")
-    def not_found_list():
+    def not_found_page():
+        from . import __version__
         rows = db.conn.execute(
             "SELECT artist, album, retry_count FROM albums "
             "WHERE status IN ('not_found','no_link') ORDER BY artist"
         ).fetchall()
-        return jsonify([{"artist": r["artist"], "album": r["album"],
-                         "retries": r["retry_count"]} for r in rows])
+        albums = []
+        for r in rows:
+            tracks = db.conn.execute(
+                "SELECT track_name FROM tracks WHERE artist=? AND album=?",
+                (r["artist"], r["album"]),
+            ).fetchall()
+            albums.append({
+                "artist": r["artist"], "album": r["album"],
+                "retries": r["retry_count"],
+                "tracks": [t["track_name"] for t in tracks],
+            })
+        return render_template("not_found.html", albums=albums,
+                               version=__version__)
+
+    @app.route("/not-found/search")
+    def not_found_search():
+        q = request.args.get("q", "").strip()
+        if not q:
+            return jsonify({"pencari": [], "prowlarr": []})
+        results = {"pencari": [], "prowlarr": []}
+        if cfg.pencari_url:
+            try:
+                pencari = PencariClient(cfg.pencari_url)
+                pres = pencari.search(q)
+                for r in pres[:10]:
+                    results["pencari"].append({
+                        "name": r.get("name", ""),
+                        "id": r.get("id", ""),
+                        "description": r.get("description", ""),
+                    })
+            except Exception:
+                pass
+        try:
+            prowlarr = ProwlarrClient(cfg.prowlarr_url, cfg.prowlarr_api_key)
+            pres = prowlarr.search(q, limit=10)
+            for r in pres[:10]:
+                results["prowlarr"].append({
+                    "title": r.title,
+                    "size": r.size,
+                    "seeders": r.seeders,
+                    "indexer": r.indexer,
+                    "magnet_url": r.magnet_url or "",
+                    "download_url": r.download_url or "",
+                })
+        except Exception:
+            pass
+        return jsonify(results)
+
+    @app.route("/not-found/submit-magnet", methods=["POST"])
+    def not_found_submit_magnet():
+        data = request.get_json()
+        artist = data.get("artist", "")
+        album = data.get("album", "")
+        magnet = data.get("magnet", "").strip()
+        if not magnet.startswith("magnet:"):
+            return jsonify(ok=False, error="Not a magnet link"), 400
+        torbox = TorboxClient(cfg.torbox_api_key)
+        try:
+            result = torbox.add_magnet(magnet)
+            torbox_id = (result.get("torrent_id") or result.get("id")
+                         or result.get("torrent_db_id"))
+            db.upsert_album(artist, album, status="submitted",
+                            torbox_id=torbox_id, retry_count=0)
+            return jsonify(ok=True)
+        except Exception as e:
+            return jsonify(ok=False, error=str(e)), 500
+
+    @app.route("/not-found/submit-pencari", methods=["POST"])
+    def not_found_submit_pencari():
+        data = request.get_json()
+        artist = data.get("artist", "")
+        album = data.get("album", "")
+        pencari_id = data.get("id", "")
+        if not pencari_id:
+            return jsonify(ok=False, error="No track ID"), 400
+        pencari = PencariClient(cfg.pencari_url)
+        try:
+            stream_url = pencari.get_stream_url(pencari_id)
+            if not stream_url:
+                return jsonify(ok=False, error="No stream URL"), 400
+            tracks = db.conn.execute(
+                "SELECT * FROM tracks WHERE artist=? AND album=? AND status='pending'",
+                (artist, album),
+            ).fetchall()
+            if not tracks:
+                tracks = db.conn.execute(
+                    "SELECT * FROM tracks WHERE artist=? AND album=?",
+                    (artist, album),
+                ).fetchall()
+            if tracks:
+                t = dict(tracks[0])
+                track_name = t.get("track_name", album)
+                desc = data.get("description", "")
+                ext = ".flac"
+                if "MP3" in desc:
+                    ext = ".mp3"
+                elif "M4A" in desc:
+                    ext = ".m4a"
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    dest = os.path.join(tmpdir, f"{track_name}{ext}")
+                    pencari.download(stream_url, dest)
+                    organize_file(dest, cfg.music_dir,
+                                  fallback_artist=artist,
+                                  fallback_album=album)
+                    db.conn.execute(
+                        "UPDATE tracks SET status='downloaded' WHERE spotify_uri=?",
+                        (t["spotify_uri"],),
+                    )
+                    db.conn.commit()
+                remaining = db.conn.execute(
+                    "SELECT COUNT(*) c FROM tracks WHERE artist=? AND album=? AND status='pending'",
+                    (artist, album),
+                ).fetchone()
+                if remaining and remaining["c"] == 0:
+                    db.upsert_album(artist, album, status="done")
+                return jsonify(ok=True)
+            return jsonify(ok=False, error="No tracks found"), 400
+        except Exception as e:
+            return jsonify(ok=False, error=str(e)[:100]), 500
+
+    @app.route("/not-found/submit-prowlarr", methods=["POST"])
+    def not_found_submit_prowlarr():
+        data = request.get_json()
+        artist = data.get("artist", "")
+        album = data.get("album", "")
+        magnet_url = data.get("magnet_url", "")
+        download_url = data.get("download_url", "")
+        torbox = TorboxClient(cfg.torbox_api_key)
+        prowlarr = ProwlarrClient(cfg.prowlarr_url, cfg.prowlarr_api_key)
+        try:
+            result_data = None
+            magnet = magnet_url
+            if not magnet and download_url:
+                if download_url.startswith("magnet:"):
+                    magnet = download_url
+                else:
+                    resp = prowlarr.session.get(download_url,
+                                                allow_redirects=False, timeout=30)
+                    if resp.status_code in (301, 302, 303, 307, 308):
+                        loc = resp.headers.get("Location", "")
+                        if loc.startswith("magnet:"):
+                            magnet = loc
+                        else:
+                            resp = prowlarr.session.get(loc, timeout=30)
+                            content = resp.content
+                            text = content[:200].decode("utf-8", errors="ignore")
+                            if text.strip().startswith("magnet:"):
+                                magnet = text.strip()
+                            else:
+                                h = _hash_from_torrent(content)
+                                if h:
+                                    magnet = f"magnet:?xt=urn:btih:{h}"
+                    else:
+                        content = resp.content
+                        text = content[:200].decode("utf-8", errors="ignore")
+                        if text.strip().startswith("magnet:"):
+                            magnet = text.strip()
+                        else:
+                            h = _hash_from_torrent(content)
+                            if h:
+                                magnet = f"magnet:?xt=urn:btih:{h}"
+            if magnet and magnet.startswith("magnet:"):
+                result_data = torbox.add_magnet(magnet)
+            if result_data is None:
+                return jsonify(ok=False, error="Could not get magnet"), 400
+            torbox_id = (result_data.get("torrent_id") or result_data.get("id")
+                         or result_data.get("torrent_db_id"))
+            db.upsert_album(artist, album, status="submitted",
+                            torbox_id=torbox_id, retry_count=0)
+            return jsonify(ok=True)
+        except Exception as e:
+            return jsonify(ok=False, error=str(e)[:100]), 500
+
+    @app.route("/not-found/dismiss", methods=["POST"])
+    def not_found_dismiss():
+        data = request.get_json()
+        artist = data.get("artist", "")
+        album = data.get("album", "")
+        db.upsert_album(artist, album, status="dismissed")
+        return jsonify(ok=True)
 
     @app.route("/reset-not-found", methods=["POST"])
     def reset_not_found():
