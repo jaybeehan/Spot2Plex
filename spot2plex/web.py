@@ -1216,7 +1216,7 @@ def _pencari_download_track(pencari: "PencariClient", db: TrackDB,
     try:
         results = pencari.search(query)
     except Exception:
-        return False
+        return "error"
 
     norm_artist = _normalize(first_artist)
     norm_track = _normalize(track_name)
@@ -1233,14 +1233,14 @@ def _pencari_download_track(pencari: "PencariClient", db: TrackDB,
             best = r
             break
     if not best or not best.get("id"):
-        return False
+        return "no_match"
 
     try:
         stream_url = pencari.get_stream_url(best["id"])
     except Exception:
-        return False
+        return "error"
     if not stream_url:
-        return False
+        return "no_match"
 
     ext = ".flac"
     if "MP3" in best.get("description", ""):
@@ -1286,11 +1286,11 @@ def _pencari_download_track(pencari: "PencariClient", db: TrackDB,
                     (t["spotify_uri"],),
                 )
                 db.conn.commit()
-            return True
+            return "ok"
         except Exception as e:
             _active_downloads.pop(dl_key, None)
             _log(f"  PencariMusic download error: {e}")
-            return False
+            return "error"
 
 
 def _pencari_bulk_download(pencari: "PencariClient", db: TrackDB,
@@ -1315,6 +1315,7 @@ def _pencari_bulk_download(pencari: "PencariClient", db: TrackDB,
 
     completed_albums = set()
     track_counts = {}
+    stats = {"ok": 0, "no_match": 0, "error": 0}
 
     with ThreadPoolExecutor(max_workers=_PENCARI_WORKERS) as pool:
         futures = {
@@ -1324,8 +1325,10 @@ def _pencari_bulk_download(pencari: "PencariClient", db: TrackDB,
         }
         for f in as_completed(futures):
             artist, album, t = futures[f]
-            key = (artist, album)
-            if f.result():
+            result = f.result()
+            stats[result] = stats.get(result, 0) + 1
+            if result == "ok":
+                key = (artist, album)
                 track_counts[key] = track_counts.get(key, 0) + 1
 
     for (artist, album) in set((a, b) for a, b, _ in all_tasks):
@@ -1340,10 +1343,11 @@ def _pencari_bulk_download(pencari: "PencariClient", db: TrackDB,
             _log(f"  Completed via PencariMusic: {artist} — {album}")
             completed_albums.add((artist, album))
 
-    if completed_albums or track_counts:
-        total_tracks = sum(track_counts.values())
-        _log(f"PencariMusic: downloaded {total_tracks} tracks, "
-             f"completed {len(completed_albums)} albums.")
+    _log(f"PencariMusic: {stats['ok']} downloaded, "
+         f"{stats['no_match']} not found, "
+         f"{stats['error']} errors "
+         f"(out of {len(all_tasks)} searched). "
+         f"{len(completed_albums)} albums completed.")
 
 
 def _pencari_fallback(cfg: Config, db: TrackDB):
