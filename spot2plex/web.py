@@ -1299,9 +1299,6 @@ def _pencari_bulk_download(pencari: "PencariClient", db: TrackDB,
 
     all_tasks = []
     for (artist, album), tracks in albums.items():
-        status = db.get_album_status(artist, album)
-        if status in ("submitted", "downloading", "done"):
-            continue
         tracks = [dict(t) if not isinstance(t, dict) else t for t in tracks]
         pending = [t for t in tracks if t.get("status", "pending") == "pending"]
         for t in pending:
