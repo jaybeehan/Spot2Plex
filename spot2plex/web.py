@@ -747,8 +747,8 @@ def create_app(cfg: Config | None = None) -> Flask:
                         albums = sp.get_artist_albums(artist_id)
                     db.save_spotify_tokens(sp.access_token, sp.refresh_token)
                     source = "spotify"
-                except Exception:
-                    pass
+                except Exception as e:
+                    _log(f"Explore: Spotify fallback failed for {artist_id}: {e}")
         if albums is None:
             flash("Could not load artist. MusicBrainz and Spotify are both unavailable.", "error")
             return redirect(url_for("explore"))
