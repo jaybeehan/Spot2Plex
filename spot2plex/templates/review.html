@@ -17,14 +17,14 @@
   .header { display: flex; align-items: center; gap: 1rem; margin-bottom: 1.5rem; }
   .header h1 span { color: var(--green); }
   .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px;
-          padding: 1.2rem; margin-bottom: 1rem; }
+          padding: 1.2rem; margin-bottom: 1rem; overflow: hidden; }
   .card.accepted { opacity: .4; transition: opacity .3s; }
   .card.skipped { opacity: .3; transition: opacity .3s; }
   .album-title { font-size: 1rem; font-weight: 600; margin-bottom: .8rem; }
   .album-title .artist { color: var(--green); }
   .candidate { display: flex; justify-content: space-between; align-items: center;
                padding: .6rem .8rem; background: var(--bg); border-radius: 6px;
-               margin-bottom: .4rem; gap: .8rem; }
+               margin-bottom: .4rem; gap: .8rem; overflow: hidden; }
   .candidate:last-child { margin-bottom: 0; }
   .c-info { flex: 1; min-width: 0; }
   .c-title { font-size: .85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
