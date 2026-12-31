@@ -12,15 +12,21 @@ class MusicBrainzClient:
         self._last_request = 0
 
     def _get(self, path: str, **params) -> dict:
-        now = time.time()
-        wait = 1.1 - (now - self._last_request)
-        if wait > 0:
-            time.sleep(wait)
         params["fmt"] = "json"
-        resp = self.session.get(f"{self.BASE}{path}", params=params, timeout=15)
-        self._last_request = time.time()
+        for attempt in range(3):
+            now = time.time()
+            wait = 1.1 - (now - self._last_request)
+            if wait > 0:
+                time.sleep(wait)
+            resp = self.session.get(f"{self.BASE}{path}", params=params, timeout=15)
+            self._last_request = time.time()
+            if resp.status_code == 503:
+                time.sleep(2 * (attempt + 1))
+                continue
+            resp.raise_for_status()
+            return resp.json()
         resp.raise_for_status()
-        return resp.json()
+        return {}
 
     def search_artists(self, query: str, limit: int = 10) -> list[dict]:
         data = self._get("/artist", query=query, limit=limit)
