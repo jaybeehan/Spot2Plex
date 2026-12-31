@@ -688,7 +688,7 @@ def create_app(cfg: Config | None = None) -> Flask:
         try:
             albums = mb.get_artist_albums(artist_id)
         except Exception as e:
-            flash(f"MusicBrainz error: {e}", "error")
+            flash("MusicBrainz is temporarily unavailable. Try again shortly.", "error")
             return redirect(url_for("explore"))
         return render_template("explore_artist.html", albums=albums,
                                artist_id=artist_id, version=__version__)
@@ -1034,20 +1034,21 @@ def _wait_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config,
                 seeds = info.get("seeds", 0)
                 speed = info.get("download_speed", 0)
                 key = (artist, album)
-                if progress < 0.01 and seeds == 0:
+                if seeds == 0 and speed == 0:
                     stalled += 1
                     details.append({"name": label, "state": "stalled",
                                     "progress": progress, "size": size})
                     if key not in logged_stalled:
-                        _log(f"  {label}: stalled (no seeds) (0%)")
+                        _log(f"  {label}: stalled (no seeds) ({progress:.0%})")
                         logged_stalled.add(key)
                 else:
                     downloading += 1
                     details.append({"name": label, "state": "downloading",
                                     "progress": progress, "seeds": seeds,
                                     "speed": speed, "size": size})
-                    logged_stalled.discard(key)
-                    _log(f"  {label}: {state} ({progress:.0%})")
+                    if key in logged_stalled or speed > 0:
+                        logged_stalled.discard(key)
+                        _log(f"  {label}: {state} ({progress:.0%})")
 
         _torbox_status.update(ready=ready, downloading=downloading,
                               stalled=stalled, total=len(pending),
