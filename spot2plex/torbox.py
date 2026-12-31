@@ -14,6 +14,10 @@ class TorboxError(Exception):
     pass
 
 
+class TorboxLimitError(TorboxError):
+    pass
+
+
 class TorboxClient:
     def __init__(self, api_key: str):
         self.api_key = api_key
@@ -39,6 +43,8 @@ class TorboxClient:
             detail = body.get("detail") or body.get("error") or resp.text[:200]
             if "already" in str(detail).lower():
                 return body.get("data") or {"already_queued": True}
+            if "maximum" in str(detail).lower() or "limit" in str(detail).lower():
+                raise TorboxLimitError(f"{resp.status_code}: {detail}")
             raise TorboxError(f"{resp.status_code}: {detail}")
         return body.get("data")
 

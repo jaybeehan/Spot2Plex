@@ -14,7 +14,7 @@ from .config import Config
 from .csv_parser import parse_csv, Track, group_by_album
 from .db import TrackDB
 from .prowlarr import ProwlarrClient
-from .torbox import TorboxClient, TorboxError, AUDIO_EXTENSIONS
+from .torbox import TorboxClient, TorboxError, TorboxLimitError, AUDIO_EXTENSIONS
 from .organizer import organize_file, read_metadata
 from .pencari import PencariClient
 from .spotify import SpotifyClient
@@ -551,16 +551,19 @@ def create_app(cfg: Config | None = None) -> Flask:
         except Exception as e:
             flash(f"Error listing torrents: {e}", "error")
             return redirect(url_for("index"))
+        keep_states = {"downloading", "checkingdl", "metadl", "allocating"}
         deleted = 0
         for t in torrents:
-            state = (t.get("download_state") or "").lower()
-            if state in ("completed", "done", "uploading", "seeding",
-                         "cached", "paused", "stalled"):
-                try:
-                    torbox.delete_torrent(t["id"])
-                    deleted += 1
-                except Exception:
-                    pass
+            state = (t.get("download_state") or "").lower().replace(" ", "")
+            progress = t.get("progress", 0)
+            seeds = t.get("seeds", 0)
+            if state in keep_states and seeds > 0 and progress > 0:
+                continue
+            try:
+                torbox.delete_torrent(t["id"])
+                deleted += 1
+            except Exception:
+                pass
         flash(f"Cleaned {deleted} torrents from TorBox ({len(torrents) - deleted} remaining).", "success")
         return redirect(url_for("index"))
 
@@ -879,7 +882,10 @@ def _run_sync(cfg: Config, db: TrackDB):
         max_submit = int(os.environ.get("MAX_SUBMIT_PER_SYNC", "50"))
         new_submissions = 0
 
+        torbox_full = False
         for (artist, album), tracks in albums.items():
+            if torbox_full:
+                break
             status = db.get_album_status(artist, album)
             if status in ("submitted", "downloading", "done"):
                 if status in ("submitted", "downloading"):
@@ -960,6 +966,10 @@ def _run_sync(cfg: Config, db: TrackDB):
                                             pass
                         except Exception as e:
                             _log(f"  Prowlarr download failed: {e}")
+                except TorboxLimitError:
+                    _log(f"  TorBox is full — stopping submissions this cycle")
+                    torbox_full = True
+                    break
                 except Exception as e:
                     _log(f"  TorBox error: {e}")
                 if data is not None:
@@ -982,6 +992,10 @@ def _run_sync(cfg: Config, db: TrackDB):
                                 _log(f"  Found via TorBox: {tbr.get('name','?')}")
                                 data = torbox.add_magnet(tb_magnet)
                                 break
+                    except TorboxLimitError:
+                        _log(f"  TorBox is full — stopping submissions this cycle")
+                        torbox_full = True
+                        break
                     except Exception as e:
                         _log(f"  TorBox search error: {e}")
                     if data is not None:
