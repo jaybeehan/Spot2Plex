@@ -329,6 +329,15 @@ def create_app(cfg: Config | None = None) -> Flask:
         flash(f"Reset {n} albums from error to pending.", "success")
         return redirect(url_for("index"))
 
+    @app.route("/not-found")
+    def not_found_list():
+        rows = db.conn.execute(
+            "SELECT artist, album, retry_count FROM albums "
+            "WHERE status IN ('not_found','no_link') ORDER BY artist"
+        ).fetchall()
+        return jsonify([{"artist": r["artist"], "album": r["album"],
+                         "retries": r["retry_count"]} for r in rows])
+
     @app.route("/reset-not-found", methods=["POST"])
     def reset_not_found():
         n = db.reset_not_found()
