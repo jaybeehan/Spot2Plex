@@ -577,17 +577,7 @@ def _run_sync(cfg: Config, db: TrackDB):
                 pencari = None
 
         if pencari:
-            pencari_done = 0
-            for (artist, album), tracks in list(albums.items()):
-                status = db.get_album_status(artist, album)
-                if status in ("submitted", "downloading", "done"):
-                    continue
-                got = _pencari_download_album(
-                    pencari, db, cfg, artist, album, tracks)
-                if got:
-                    pencari_done += 1
-            if pencari_done:
-                _log(f"PencariMusic: completed {pencari_done} albums instantly.")
+            _pencari_bulk_download(pencari, db, cfg, albums)
 
         submitted = []
         max_submit = int(os.environ.get("MAX_SUBMIT_PER_SYNC", "50"))
@@ -1303,37 +1293,57 @@ def _pencari_download_track(pencari: "PencariClient", db: TrackDB,
             return False
 
 
-def _pencari_download_album(pencari: "PencariClient", db: TrackDB,
-                            cfg: Config, artist: str, album: str,
-                            tracks: list) -> bool:
-    tracks = [dict(t) if not isinstance(t, dict) else t for t in tracks]
-    pending = [t for t in tracks if t.get("status", "pending") == "pending"]
-    if not pending:
-        return False
-
+def _pencari_bulk_download(pencari: "PencariClient", db: TrackDB,
+                           cfg: Config, albums: dict):
     from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    all_tasks = []
+    for (artist, album), tracks in albums.items():
+        status = db.get_album_status(artist, album)
+        if status in ("submitted", "downloading", "done"):
+            continue
+        tracks = [dict(t) if not isinstance(t, dict) else t for t in tracks]
+        pending = [t for t in tracks if t.get("status", "pending") == "pending"]
+        for t in pending:
+            all_tasks.append((artist, album, t))
+
+    if not all_tasks:
+        return
+
+    _log(f"PencariMusic: searching {len(all_tasks)} tracks across "
+         f"{len(set((a,b) for a,b,_ in all_tasks))} albums ...")
+
+    completed_albums = set()
+    track_counts = {}
+
     with ThreadPoolExecutor(max_workers=_PENCARI_WORKERS) as pool:
         futures = {
             pool.submit(_pencari_download_track, pencari, db, cfg,
-                        artist, album, t): t
-            for t in pending
+                        artist, album, t): (artist, album, t)
+            for artist, album, t in all_tasks
         }
-        album_found = sum(1 for f in as_completed(futures) if f.result())
+        for f in as_completed(futures):
+            artist, album, t = futures[f]
+            key = (artist, album)
+            if f.result():
+                track_counts[key] = track_counts.get(key, 0) + 1
 
-    with _db_lock:
-        remaining = db.conn.execute(
-            "SELECT COUNT(*) c FROM tracks WHERE artist=? AND album=? AND status='pending'",
-            (artist, album),
-        ).fetchone()
-    if remaining and remaining["c"] == 0:
+    for (artist, album) in set((a, b) for a, b, _ in all_tasks):
         with _db_lock:
-            db.upsert_album(artist, album, status="done")
-        _log(f"  Completed via PencariMusic: {artist} — {album}")
-        return True
-    elif album_found > 0:
-        _log(f"  PencariMusic: got {album_found}/{len(pending)} tracks "
-             f"for {artist} — {album}")
-    return False
+            remaining = db.conn.execute(
+                "SELECT COUNT(*) c FROM tracks WHERE artist=? AND album=? AND status='pending'",
+                (artist, album),
+            ).fetchone()
+        if remaining and remaining["c"] == 0:
+            with _db_lock:
+                db.upsert_album(artist, album, status="done")
+            _log(f"  Completed via PencariMusic: {artist} — {album}")
+            completed_albums.add((artist, album))
+
+    if completed_albums or track_counts:
+        total_tracks = sum(track_counts.values())
+        _log(f"PencariMusic: downloaded {total_tracks} tracks, "
+             f"completed {len(completed_albums)} albums.")
 
 
 def _pencari_fallback(cfg: Config, db: TrackDB):
@@ -1345,26 +1355,20 @@ def _pencari_fallback(cfg: Config, db: TrackDB):
         _log("  No not-found albums to search.")
         return
 
-    completed = 0
-    searched = 0
-    max_per_sync = 50
+    albums = {}
     for row in rows:
-        if searched >= max_per_sync:
-            break
         row = dict(row)
         artist, album = row["artist"], row["album"]
         tracks = db.conn.execute(
             "SELECT * FROM tracks WHERE artist=? AND album=? AND status='pending'",
             (artist, album),
         ).fetchall()
-        if not tracks:
-            continue
-        if _pencari_download_album(pencari, db, cfg, artist, album, tracks):
-            completed += 1
-        searched += 1
+        if tracks:
+            albums[(artist, album)] = list(tracks)
 
-    if completed:
-        _log(f"PencariMusic fallback: completed {completed} albums.")
+    if albums:
+        _log(f"PencariMusic fallback: searching {len(albums)} not-found albums ...")
+        _pencari_bulk_download(pencari, db, cfg, albums)
 
 
 def _normalize(s: str) -> str:
