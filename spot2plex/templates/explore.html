@@ -54,12 +54,11 @@
   {% if artists %}
   <div class="card">
     {% for a in artists %}
-    <a href="/explore/artist/{{ a.id }}{% if source == 'mb' %}?src=mb{% endif %}" class="artist" style="text-decoration:none; color:var(--text);">
+    <a href="/explore/artist/{{ a.id }}" class="artist" style="text-decoration:none; color:var(--text);">
       {% if a.image %}<img src="{{ a.image }}" alt="">{% else %}<div style="width:56px;height:56px;background:var(--border);border-radius:50%"></div>{% endif %}
       <div class="info">
         <div class="name">{{ a.name }}</div>
-        {% if a.disambiguation %}<div class="meta">{{ a.disambiguation }}</div>
-        {% elif a.followers %}<div class="meta">{{ "{:,}".format(a.followers) }} followers</div>{% endif %}
+        {% if a.disambiguation %}<div class="meta">{{ a.disambiguation }}</div>{% endif %}
       </div>
     </a>
     {% endfor %}

@@ -87,8 +87,7 @@ function toggleAlbum(card, albumId) {
   if (loaded[albumId]) return;
   loaded[albumId] = true;
 
-  var src = '{{ source|default("") }}';
-  fetch('/explore/album/' + albumId + (src ? '?src='+src : ''))
+  fetch('/explore/album/' + albumId)
     .then(function(r) { return r.json(); })
     .then(function(d) {
       if (d.error) { el.innerHTML = '<div style="color:var(--red)">'+d.error+'</div>'; return; }
