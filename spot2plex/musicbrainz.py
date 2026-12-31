@@ -7,7 +7,7 @@ class MusicBrainzClient:
 
     def __init__(self):
         self.session = requests.Session()
-        self.session.headers["User-Agent"] = "Spot2Plex/2.9 (music-library-tool)"
+        self.session.headers["User-Agent"] = "Spot2Plex/2.10 ( https://github.com/jaybeehan/Spot2Plex )"
         self.session.headers["Accept"] = "application/json"
         self._last_request = 0
 
@@ -15,13 +15,13 @@ class MusicBrainzClient:
         params["fmt"] = "json"
         for attempt in range(3):
             now = time.time()
-            wait = 1.1 - (now - self._last_request)
+            wait = 2.0 - (now - self._last_request)
             if wait > 0:
                 time.sleep(wait)
             resp = self.session.get(f"{self.BASE}{path}", params=params, timeout=15)
             self._last_request = time.time()
             if resp.status_code == 503:
-                time.sleep(2 * (attempt + 1))
+                time.sleep(3 * (attempt + 1))
                 continue
             resp.raise_for_status()
             return resp.json()
@@ -46,15 +46,21 @@ class MusicBrainzClient:
     def get_artist_albums(self, artist_id: str) -> list[dict]:
         albums = []
         offset = 0
-        while True:
+        while offset < 300:
             data = self._get(
                 "/release-group",
                 artist=artist_id,
-                type="album|single|ep",
                 limit=100,
                 offset=offset,
             )
             for rg in data.get("release-groups", []):
+                ptype = (rg.get("primary-type") or "").lower()
+                if ptype not in ("album", "single", "ep"):
+                    continue
+                stypes = [s.lower() for s in rg.get("secondary-types", [])]
+                if any(s in stypes for s in ("compilation", "live",
+                       "bootleg", "demo", "dj-mix", "mixtape/street")):
+                    continue
                 albums.append({
                     "id": rg["id"],
                     "name": rg["title"],
