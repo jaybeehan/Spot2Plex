@@ -63,6 +63,8 @@
     </a>
     {% endfor %}
   </div>
+  {% elif search_error %}
+  <p style="color:var(--red, #e54545); text-align:center; padding:2rem;">{{ search_error }}</p>
   {% elif query %}
   <p style="color:var(--dim); text-align:center; padding:2rem;">No artists found.</p>
   {% endif %}

@@ -671,14 +671,15 @@ def create_app(cfg: Config | None = None) -> Flask:
         from .musicbrainz import MusicBrainzClient
         q = request.args.get("q", "").strip()
         artists = []
+        search_error = ""
         if q:
             mb = MusicBrainzClient()
             try:
                 artists = mb.search_artists(q)
             except Exception:
-                pass
+                search_error = "MusicBrainz is temporarily unavailable. Try again shortly."
         return render_template("explore.html", query=q, artists=artists,
-                               version=__version__)
+                               search_error=search_error, version=__version__)
 
     @app.route("/explore/artist/<artist_id>")
     def explore_artist(artist_id):
