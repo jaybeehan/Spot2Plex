@@ -1212,103 +1212,122 @@ def _auto_accept_candidates(cfg: Config, db: TrackDB, torbox: TorboxClient):
              f"{skipped} remain for review.")
 
 
-def _pencari_download_album(pencari: "PencariClient", db: TrackDB,
+_db_lock = threading.Lock()
+_PENCARI_WORKERS = 15
+
+
+def _pencari_download_track(pencari: "PencariClient", db: TrackDB,
                             cfg: Config, artist: str, album: str,
-                            tracks: list) -> bool:
+                            t: dict) -> bool:
     import re
-    tracks = [dict(t) if not isinstance(t, dict) else t for t in tracks]
-    pending = [t for t in tracks if t.get("status", "pending") == "pending"]
-    if not pending:
+    first_artist = re.split(r"[;,&]", artist)[0].strip()
+    track_name = t["track_name"]
+    query = f"{first_artist} {track_name}"
+    try:
+        results = pencari.search(query)
+    except Exception:
         return False
 
-    first_artist = re.split(r"[;,&]", artist)[0].strip()
-    album_found = 0
-    for t in pending:
-        track_name = t["track_name"]
-        query = f"{first_artist} {track_name}"
+    norm_artist = _normalize(first_artist)
+    norm_track = _normalize(track_name)
+    best = None
+    for r in results[:10]:
+        norm_name = _normalize(r["name"])
+        if norm_artist in norm_name and norm_track in norm_name:
+            best = r
+            break
+        parts = norm_name.split()
+        artist_words = set(norm_artist.split())
+        track_words = set(norm_track.split())
+        if artist_words.issubset(set(parts)) and track_words.issubset(set(parts)):
+            best = r
+            break
+    if not best or not best.get("id"):
+        return False
+
+    try:
+        stream_url = pencari.get_stream_url(best["id"])
+    except Exception:
+        return False
+    if not stream_url:
+        return False
+
+    ext = ".flac"
+    if "MP3" in best.get("description", ""):
+        ext = ".mp3"
+    elif "M4A" in best.get("description", ""):
+        ext = ".m4a"
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        fname = f"{track_name}{ext}"
+        dest = os.path.join(tmpdir, fname)
+        dl_key = f"{first_artist} - {track_name}"
         try:
-            results = pencari.search(query)
-        except Exception:
-            continue
-
-        norm_artist = _normalize(first_artist)
-        norm_track = _normalize(track_name)
-        best = None
-        for r in results[:10]:
-            norm_name = _normalize(r["name"])
-            if norm_artist in norm_name and norm_track in norm_name:
-                best = r
-                break
-            parts = norm_name.split()
-            artist_words = set(norm_artist.split())
-            track_words = set(norm_track.split())
-            if artist_words.issubset(set(parts)) and track_words.issubset(set(parts)):
-                best = r
-                break
-        if not best or not best.get("id"):
-            continue
-
-        try:
-            stream_url = pencari.get_stream_url(best["id"])
-        except Exception:
-            continue
-        if not stream_url:
-            continue
-
-        ext = ".flac"
-        if "MP3" in best.get("description", ""):
-            ext = ".mp3"
-        elif "M4A" in best.get("description", ""):
-            ext = ".m4a"
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fname = f"{track_name}{ext}"
-            dest = os.path.join(tmpdir, fname)
-            try:
-                dl_key = f"{first_artist} - {track_name}"
-                _log(f"  PencariMusic: downloading {dl_key}")
+            _log(f"  PencariMusic: downloading {dl_key}")
+            _active_downloads[dl_key] = {
+                "name": dl_key, "source": "PencariMusic",
+                "downloaded": 0, "total": 0, "speed": 0,
+                "format": ext.lstrip(".").upper(),
+            }
+            def _progress(downloaded, total, speed):
                 _active_downloads[dl_key] = {
                     "name": dl_key, "source": "PencariMusic",
-                    "downloaded": 0, "total": 0, "speed": 0,
+                    "downloaded": downloaded, "total": total,
+                    "speed": speed,
                     "format": ext.lstrip(".").upper(),
                 }
-                def _progress(downloaded, total, speed):
-                    _active_downloads[dl_key] = {
-                        "name": dl_key, "source": "PencariMusic",
-                        "downloaded": downloaded, "total": total,
-                        "speed": speed,
-                        "format": ext.lstrip(".").upper(),
-                    }
-                t0 = time.time()
-                pencari.download(stream_url, dest, progress_cb=_progress)
-                elapsed = time.time() - t0
-                size_bytes = os.path.getsize(dest)
-                _active_downloads.pop(dl_key, None)
-                if elapsed > 0:
-                    speed = size_bytes / elapsed
-                    if speed >= 1_000_000:
-                        _log(f"    {size_bytes // 1_000_000}MB in {elapsed:.1f}s ({speed / 1_000_000:.1f} MB/s)")
-                    else:
-                        _log(f"    {size_bytes // 1_000}KB in {elapsed:.1f}s ({speed / 1_000:.0f} KB/s)")
-                organize_file(dest, cfg.music_dir,
-                              fallback_artist=artist,
-                              fallback_album=album)
+            t0 = time.time()
+            pencari.download(stream_url, dest, progress_cb=_progress)
+            elapsed = time.time() - t0
+            size_bytes = os.path.getsize(dest)
+            _active_downloads.pop(dl_key, None)
+            if elapsed > 0:
+                speed = size_bytes / elapsed
+                if speed >= 1_000_000:
+                    _log(f"    {size_bytes // 1_000_000}MB in {elapsed:.1f}s ({speed / 1_000_000:.1f} MB/s)")
+                else:
+                    _log(f"    {size_bytes // 1_000}KB in {elapsed:.1f}s ({speed / 1_000:.0f} KB/s)")
+            organize_file(dest, cfg.music_dir,
+                          fallback_artist=artist,
+                          fallback_album=album)
+            with _db_lock:
                 db.conn.execute(
                     "UPDATE tracks SET status='downloaded' WHERE spotify_uri=?",
                     (t["spotify_uri"],),
                 )
                 db.conn.commit()
-                album_found += 1
-            except Exception as e:
-                _active_downloads.pop(dl_key, None)
-                _log(f"  PencariMusic download error: {e}")
+            return True
+        except Exception as e:
+            _active_downloads.pop(dl_key, None)
+            _log(f"  PencariMusic download error: {e}")
+            return False
 
-    remaining = db.conn.execute(
-        "SELECT COUNT(*) c FROM tracks WHERE artist=? AND album=? AND status='pending'",
-        (artist, album),
-    ).fetchone()
+
+def _pencari_download_album(pencari: "PencariClient", db: TrackDB,
+                            cfg: Config, artist: str, album: str,
+                            tracks: list) -> bool:
+    tracks = [dict(t) if not isinstance(t, dict) else t for t in tracks]
+    pending = [t for t in tracks if t.get("status", "pending") == "pending"]
+    if not pending:
+        return False
+
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    with ThreadPoolExecutor(max_workers=_PENCARI_WORKERS) as pool:
+        futures = {
+            pool.submit(_pencari_download_track, pencari, db, cfg,
+                        artist, album, t): t
+            for t in pending
+        }
+        album_found = sum(1 for f in as_completed(futures) if f.result())
+
+    with _db_lock:
+        remaining = db.conn.execute(
+            "SELECT COUNT(*) c FROM tracks WHERE artist=? AND album=? AND status='pending'",
+            (artist, album),
+        ).fetchone()
     if remaining and remaining["c"] == 0:
-        db.upsert_album(artist, album, status="done")
+        with _db_lock:
+            db.upsert_album(artist, album, status="done")
         _log(f"  Completed via PencariMusic: {artist} — {album}")
         return True
     elif album_found > 0:
