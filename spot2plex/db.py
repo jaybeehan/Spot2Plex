@@ -80,6 +80,8 @@ class TrackDB:
         except sqlite3.OperationalError:
             self.conn.execute("ALTER TABLE albums ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0")
             self.conn.commit()
+        self.conn.execute("UPDATE tracks SET status='downloaded' WHERE status='done'")
+        self.conn.commit()
 
     def is_track_known(self, spotify_uri: str) -> bool:
         row = self.conn.execute(
