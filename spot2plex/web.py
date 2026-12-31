@@ -1252,8 +1252,8 @@ def _pencari_download_album(pencari: "PencariClient", db: TrackDB,
                               fallback_artist=artist,
                               fallback_album=album)
                 db.conn.execute(
-                    "UPDATE tracks SET status='done' WHERE id=?",
-                    (t["id"],),
+                    "UPDATE tracks SET status='done' WHERE spotify_uri=?",
+                    (t["spotify_uri"],),
                 )
                 db.conn.commit()
                 album_found += 1
