@@ -170,9 +170,9 @@
     <div class="row">
       <div class="grow">
         <input type="text" id="manual-search-input" placeholder="Search PencariMusic + Prowlarr..."
-               onkeydown="if(event.key==='Enter')manualSearch()">
+               onkeydown="if(event.key==='Enter'){event.preventDefault();manualSearch();}">
       </div>
-      <button class="btn btn-green" onclick="manualSearch()">Search</button>
+      <button type="button" class="btn btn-green" onclick="manualSearch()">Search</button>
     </div>
     <div id="manual-search-results" style="margin-top:.6rem;max-height:400px;overflow-y:auto;"></div>
   </div>
@@ -235,7 +235,11 @@
 
 {% if sync_status.running %}
 <script>
-setTimeout(function(){ location.reload(); }, 10000);
+var _searchActive=false;
+var _reloadTimer=setTimeout(function(){
+  if(!_searchActive) location.reload();
+  else _reloadTimer=setTimeout(arguments.callee, 10000);
+}, 10000);
 var el = document.getElementById('log');
 if (el) el.scrollTop = el.scrollHeight;
 </script>
@@ -293,6 +297,7 @@ function esc(s){
 }
 
 function manualSearch(){
+  if(typeof _searchActive!=='undefined')_searchActive=true;
   var input=document.getElementById('manual-search-input');
   var q=input.value.trim();
   if(!q)return;
@@ -334,6 +339,8 @@ function manualSearch(){
       }
       if(!html)html='<div style="color:var(--dim);font-size:.85rem;">No results</div>';
       el.innerHTML=html;
+    }).catch(function(e){
+      el.innerHTML='<div style="color:var(--red, #e54545);font-size:.85rem;">Search failed: '+e.message+'</div>';
     });
 }
 
