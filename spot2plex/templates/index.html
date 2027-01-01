@@ -190,6 +190,14 @@
       </div>
       <button type="button" class="btn btn-green" id="yt-dl-btn" onclick="ytDownload()">Download</button>
     </div>
+    <div style="margin-top:.5rem;">
+      <label>Link to pending track (optional)</label>
+      <input type="text" id="yt-track-filter" placeholder="Type to filter..." style="margin-bottom:.3rem;"
+             oninput="ytFilterTracks()">
+      <select id="yt-track-select" style="width:100%;padding:.45rem .6rem;background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:.82rem;">
+        <option value="">— None (just download) —</option>
+      </select>
+    </div>
     <div id="yt-status" style="margin-top:.6rem;font-size:.85rem;color:var(--dim);"></div>
   </div>
 
@@ -409,17 +417,44 @@ function manualSubmitProwlarr(btn,dataStr){
   });
 }
 
+var _ytTracks=[];
+function ytLoadTracks(){
+  fetch('/youtube-dl/pending-tracks').then(function(r){return r.json()}).then(function(tracks){
+    _ytTracks=tracks;
+    ytFilterTracks();
+  });
+}
+function ytFilterTracks(){
+  var filter=(document.getElementById('yt-track-filter').value||'').toLowerCase();
+  var sel=document.getElementById('yt-track-select');
+  var cur=sel.value;
+  sel.innerHTML='<option value="">— None (just download) —</option>';
+  _ytTracks.forEach(function(t){
+    var label=t.artist+' — '+t.track_name;
+    if(filter && label.toLowerCase().indexOf(filter)<0)return;
+    var opt=document.createElement('option');
+    opt.value=t.spotify_uri;
+    opt.textContent=label;
+    sel.appendChild(opt);
+  });
+  if(cur)sel.value=cur;
+}
+ytLoadTracks();
+
 function ytDownload(){
   var input=document.getElementById('yt-url-input');
   var url=input.value.trim();
   if(!url)return;
+  var trackUri=document.getElementById('yt-track-select').value;
   var btn=document.getElementById('yt-dl-btn');
   var status=document.getElementById('yt-status');
   btn.disabled=true;btn.textContent='...';
   status.textContent='Starting download...';
+  var body={url:url};
+  if(trackUri)body.track_uri=trackUri;
   fetch('/youtube-dl',{
     method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({url:url})
+    body:JSON.stringify(body)
   }).then(function(r){return r.json()}).then(function(d){
     if(!d.ok){
       status.innerHTML='<span style="color:var(--red);">'+(d.error||'Failed')+'</span>';
@@ -437,6 +472,9 @@ function ytDownload(){
             status.innerHTML='<span style="color:var(--green);">Done: '+esc(s.file)+'</span>';
             btn.disabled=false;btn.textContent='Download';
             input.value='';
+            document.getElementById('yt-track-select').value='';
+            document.getElementById('yt-track-filter').value='';
+            ytLoadTracks();
           } else if(s.state==='error'){
             clearInterval(poll);
             status.innerHTML='<span style="color:var(--red);">'+esc(s.error)+'</span>';

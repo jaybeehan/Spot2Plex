@@ -606,10 +606,19 @@ def create_app(cfg: Config | None = None) -> Flask:
 
     _yt_status = {}
 
+    @app.route("/youtube-dl/pending-tracks")
+    def yt_pending_tracks():
+        rows = db.conn.execute(
+            "SELECT spotify_uri, artist, track_name, album FROM tracks "
+            "WHERE status='pending' ORDER BY artist, track_name"
+        ).fetchall()
+        return jsonify([dict(r) for r in rows])
+
     @app.route("/youtube-dl", methods=["POST"])
     def youtube_dl():
         data = request.get_json()
         url = (data.get("url") or "").strip()
+        track_uri = (data.get("track_uri") or "").strip()
         if not url:
             return jsonify(ok=False, error="No URL provided"), 400
 
@@ -649,6 +658,8 @@ def create_app(cfg: Config | None = None) -> Flask:
                     return
                 src = os.path.join(tmpdir, files[0])
                 final = organize_file(src, cfg.music_dir)
+                if track_uri:
+                    db.mark_track_downloaded(track_uri, final)
                 _yt_status[dl_id] = {"state": "done", "url": url,
                                      "file": os.path.basename(final), "error": ""}
 
