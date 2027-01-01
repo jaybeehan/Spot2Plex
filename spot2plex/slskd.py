@@ -75,20 +75,29 @@ class SlskdClient:
         return responses
 
     @staticmethod
-    def _core_track_name(track: str) -> str:
+    def _track_keywords(track: str) -> list[str]:
         import re
         t = track.lower()
         t = re.sub(r"\s*[\-–—]\s*(live|acoustic|radio\s*mix|remaster(ed)?|"
                    r"bonus\s*track|single\s*version|deluxe|demo|remix|"
                    r"feat\.?[^)]*)\s*(/\s*\w+)*\s*$", "", t, flags=re.IGNORECASE)
         t = re.sub(r"\s*\(.*?\)\s*$", "", t)
-        return t.strip()
+        t = re.sub(r"[^\w\s]", "", t)
+        stop = {"a", "an", "the", "of", "in", "on", "at", "to", "for", "and",
+                "or", "is", "it", "my", "your"}
+        words = [w for w in t.split() if len(w) > 1 and w not in stop]
+        return words if words else t.split()
+
+    @staticmethod
+    def _name_matches(keywords: list[str], path_lower: str) -> bool:
+        import re
+        path_clean = re.sub(r"[^\w\s]", "", path_lower)
+        return all(kw in path_clean for kw in keywords)
 
     def find_best_audio(self, responses: list[dict], artist: str = "",
                         track: str = "") -> tuple[str, dict] | None:
         candidates = []
-        needle_full = track.lower()
-        needle_core = self._core_track_name(track)
+        keywords = self._track_keywords(track)
         for resp in responses:
             username = resp.get("username", "")
             free = resp.get("freeUploadSlots", 0)
@@ -99,9 +108,8 @@ class SlskdClient:
                 if ext not in AUDIO_EXTENSIONS:
                     continue
                 name_lower = filename.lower().replace("\\", "/")
-                if needle_full and needle_full not in name_lower:
-                    if needle_core and needle_core not in name_lower:
-                        continue
+                if keywords and not self._name_matches(keywords, name_lower):
+                    continue
                 is_flac = ext == ".flac"
                 size = f.get("size", 0)
                 bit_depth = 0
