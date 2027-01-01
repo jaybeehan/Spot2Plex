@@ -637,7 +637,6 @@ def create_app(cfg: Config | None = None) -> Flask:
                     "--audio-quality", "0",
                     "--embed-metadata",
                     "--no-playlist",
-                    "--js-runtimes", "node",
                     "-o", out_template,
                     url,
                 ]
@@ -645,8 +644,13 @@ def create_app(cfg: Config | None = None) -> Flask:
                     subprocess.run(cmd, check=True, capture_output=True,
                                    text=True, timeout=300)
                 except subprocess.CalledProcessError as e:
+                    err = e.stderr or str(e)
+                    for line in err.splitlines():
+                        if line.startswith("ERROR:"):
+                            err = line.split(":", 2)[-1].strip()
+                            break
                     _yt_status[dl_id] = {"state": "error", "url": url,
-                                         "error": (e.stderr or str(e))[:200]}
+                                         "error": err[:200]}
                     return
                 except subprocess.TimeoutExpired:
                     _yt_status[dl_id] = {"state": "error", "url": url,
