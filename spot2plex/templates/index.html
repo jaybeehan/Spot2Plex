@@ -211,6 +211,14 @@
       </div>
       <button type="button" class="btn btn-green" onclick="importSearch()">Search</button>
     </div>
+    <div style="margin-top:.5rem;">
+      <label>Link to pending track (optional)</label>
+      <input type="text" id="import-track-filter" placeholder="Type to filter..." style="margin-bottom:.3rem;"
+             oninput="importFilterTracks()">
+      <select id="import-track-select" style="width:100%;padding:.45rem .6rem;background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:.82rem;">
+        <option value="">— None (just import) —</option>
+      </select>
+    </div>
     <div id="import-results" style="margin-top:.6rem;max-height:400px;overflow-y:auto;"></div>
     <div id="import-progress" style="margin-top:.6rem;font-size:.85rem;color:var(--dim);"></div>
   </div>
@@ -455,6 +463,30 @@ function ytFilterTracks(){
 }
 ytLoadTracks();
 
+var _importTracks=[];
+function importLoadTracks(){
+  fetch('/youtube-dl/pending-tracks').then(function(r){return r.json()}).then(function(tracks){
+    _importTracks=tracks;
+    importFilterTracks();
+  });
+}
+function importFilterTracks(){
+  var filter=(document.getElementById('import-track-filter').value||'').toLowerCase();
+  var sel=document.getElementById('import-track-select');
+  var cur=sel.value;
+  sel.innerHTML='<option value="">— None (just import) —</option>';
+  _importTracks.forEach(function(t){
+    var label=t.artist+' — '+t.track_name;
+    if(filter && label.toLowerCase().indexOf(filter)<0)return;
+    var opt=document.createElement('option');
+    opt.value=t.spotify_uri;
+    opt.textContent=label;
+    sel.appendChild(opt);
+  });
+  if(cur)sel.value=cur;
+}
+importLoadTracks();
+
 function importSearch(){
   var q=document.getElementById('import-search-input').value.trim();
   if(!q)return;
@@ -484,9 +516,12 @@ function importSearch(){
 }
 function importFile(btn,path){
   btn.disabled=true;btn.textContent='...';
+  var trackUri=document.getElementById('import-track-select').value;
+  var body={files:[path]};
+  if(trackUri)body.track_uri=trackUri;
   fetch('/import-local/start',{
     method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({files:[path]})
+    body:JSON.stringify(body)
   }).then(function(r){return r.json()}).then(function(d){
     if(!d.ok){btn.textContent=(d.error||'Error').slice(0,20);btn.style.background='var(--red)';return;}
     var poll=setInterval(function(){
@@ -494,7 +529,14 @@ function importFile(btn,path){
         if(s.state==='done'){
           clearInterval(poll);
           if(s.errors.length){btn.textContent='Error';btn.style.background='var(--red)';}
-          else{btn.textContent='Imported';btn.style.background='var(--green)';}
+          else{
+            btn.textContent='Imported';btn.style.background='var(--green)';
+            if(trackUri){
+              document.getElementById('import-track-select').value='';
+              document.getElementById('import-track-filter').value='';
+              importLoadTracks();
+            }
+          }
         }
       });
     },1000);

@@ -711,6 +711,7 @@ def create_app(cfg: Config | None = None) -> Flask:
             return jsonify(ok=False, error="Import already running"), 409
         data = request.get_json()
         file_paths = data.get("files", [])
+        track_uri = (data.get("track_uri") or "").strip()
         if not file_paths:
             return jsonify(ok=False, error="No files selected"), 400
 
@@ -738,6 +739,8 @@ def create_app(cfg: Config | None = None) -> Flask:
                         tmp_path = tmp.name
                     final = organize_file(tmp_path, cfg.music_dir)
                     _import_status["imported"].append(os.path.basename(final))
+                    if track_uri:
+                        db.mark_track_downloaded(track_uri, final)
                 except Exception as e:
                     _import_status["errors"].append(f"{src.name}: {str(e)[:80]}")
                     try:
