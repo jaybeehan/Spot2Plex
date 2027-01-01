@@ -1,8 +1,10 @@
+import collections
 import time
 import requests
 
 
 BASE = "https://api.torbox.app/v1/api"
+MAX_REQUESTS_PER_HOUR = 55
 
 AUDIO_EXTENSIONS = {
     ".mp3", ".flac", ".ogg", ".opus", ".m4a", ".aac",
@@ -18,13 +20,37 @@ class TorboxLimitError(TorboxError):
     pass
 
 
+_call_times: collections.deque = collections.deque()
+
+
 class TorboxClient:
     def __init__(self, api_key: str):
         self.api_key = api_key
         self.session = requests.Session()
         self.session.headers["Authorization"] = f"Bearer {api_key}"
 
+    @staticmethod
+    def _track_call():
+        now = time.time()
+        while _call_times and _call_times[0] < now - 3600:
+            _call_times.popleft()
+        _call_times.append(now)
+
+    @staticmethod
+    def calls_remaining() -> int:
+        now = time.time()
+        while _call_times and _call_times[0] < now - 3600:
+            _call_times.popleft()
+        return MAX_REQUESTS_PER_HOUR - len(_call_times)
+
+    def check_budget(self, needed: int = 1):
+        if self.calls_remaining() < needed:
+            raise TorboxLimitError(
+                f"Rate budget: {len(_call_times)}/{MAX_REQUESTS_PER_HOUR} "
+                f"calls used in the last hour")
+
     def _get(self, path: str, **params) -> dict:
+        self._track_call()
         resp = self.session.get(f"{BASE}{path}", params=params)
         resp.raise_for_status()
         body = resp.json()
@@ -33,6 +59,7 @@ class TorboxClient:
         return body.get("data")
 
     def _post(self, path: str, **kwargs) -> dict:
+        self._track_call()
         resp = self.session.post(f"{BASE}{path}", **kwargs)
         try:
             body = resp.json()

@@ -879,12 +879,15 @@ def _run_sync(cfg: Config, db: TrackDB):
             _pencari_bulk_download(pencari, db, cfg, albums)
 
         submitted = []
-        max_submit = int(os.environ.get("MAX_SUBMIT_PER_SYNC", "50"))
+        max_submit = int(os.environ.get("MAX_SUBMIT_PER_SYNC", "20"))
         new_submissions = 0
 
         torbox_full = False
         for (artist, album), tracks in albums.items():
             if torbox_full:
+                break
+            if torbox.calls_remaining() < 5:
+                _log("TorBox API budget low — pausing submissions")
                 break
             status = db.get_album_status(artist, album)
             if status in ("submitted", "downloading", "done"):
@@ -1178,6 +1181,9 @@ def _wait_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config,
 
 
 def _check_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config):
+    if torbox.calls_remaining() < 3:
+        _log("TorBox API budget low — skipping download check")
+        return
     pending = db.get_pending_albums()
     if not pending:
         return
@@ -1306,6 +1312,9 @@ def _check_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config):
 
 def _retry_stalled(db: TrackDB, torbox: TorboxClient,
                    prowlarr: ProwlarrClient, cfg: Config):
+    if torbox.calls_remaining() < 3:
+        _log("TorBox API budget low — skipping stall check")
+        return
     stall_hours = int(os.environ.get("STALL_HOURS", "2"))
     max_retry = int(os.environ.get("STALL_MAX_RETRY", "100"))
     rows = db.conn.execute(
@@ -1484,6 +1493,8 @@ def _auto_accept_candidates(cfg: Config, db: TrackDB, torbox: TorboxClient):
         albums_cands.setdefault(key, []).append(c)
 
     for key, cands in albums_cands.items():
+        if torbox.calls_remaining() < 5:
+            break
         first_artist = _normalize(
             re.split(r"[;,&]", key[0])[0].strip())
         norm_album = _normalize(key[1])
