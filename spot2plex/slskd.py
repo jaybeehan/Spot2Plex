@@ -117,7 +117,8 @@ class SlskdClient:
         return self._get("/transfers/downloads")
 
     def wait_for_download(self, username: str, filename: str,
-                          timeout: int = 600) -> bool:
+                          timeout: int = 600,
+                          progress_cb=None) -> bool:
         deadline = time.time() + timeout
         while time.time() < deadline:
             try:
@@ -128,6 +129,12 @@ class SlskdClient:
                     for f in d.get("files", []):
                         if f.get("filename") == filename:
                             state = f.get("state", "")
+                            if progress_cb:
+                                progress_cb(
+                                    f.get("bytesTransferred", 0),
+                                    f.get("size", 0),
+                                    f.get("averageSpeed", 0),
+                                )
                             if "Completed" in state and "Succeeded" in state:
                                 return True
                             if "Errored" in state or "Cancelled" in state or "Rejected" in state:

@@ -1826,14 +1826,33 @@ def _slskd_fallback(cfg: Config, db: TrackDB):
                 username, file_info = result
                 filename = file_info["filename"]
                 ext = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
-                _log(f"    Found: {filename.split(chr(92))[-1]} from {username}")
+                short_name = filename.split(chr(92))[-1]
+                dl_key = f"{artist} - {track_name}"
+                _log(f"    Found: {short_name} from {username}")
+                _active_downloads[dl_key] = {
+                    "name": dl_key, "source": "Soulseek",
+                    "downloaded": 0, "total": file_info.get("size", 0),
+                    "speed": 0, "format": ext.lstrip(".").upper(),
+                }
                 slskd.download(username, file_info)
-                if slskd.wait_for_download(username, filename, timeout=300):
+                def _slskd_progress(dl_bytes, total, speed, _k=dl_key, _e=ext):
+                    _active_downloads[_k] = {
+                        "name": _k, "source": "Soulseek",
+                        "downloaded": dl_bytes, "total": total,
+                        "speed": speed, "format": _e.lstrip(".").upper(),
+                    }
+                ok = slskd.wait_for_download(
+                    username, filename, timeout=300,
+                    progress_cb=_slskd_progress,
+                )
+                _active_downloads.pop(dl_key, None)
+                if ok:
                     _log(f"    Downloaded via Soulseek")
                     downloaded += 1
                 else:
                     _log(f"    Download failed/timed out")
             except Exception as e:
+                _active_downloads.pop(f"{artist} - {track_name}", None)
                 _log(f"    Soulseek error: {e}")
             import time
             time.sleep(2)

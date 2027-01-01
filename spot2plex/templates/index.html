@@ -64,11 +64,13 @@
   .dl-bar-fill { height:100%; border-radius:3px; transition:width .3s; }
   .dl-bar-fill.pencari { background:var(--yellow); }
   .dl-bar-fill.torbox { background:var(--blue); }
+  .dl-bar-fill.soulseek { background:var(--green); }
   .dl-bar-fill.ready { background:var(--green); }
   .dl-bar-fill.stalled { background:var(--red); }
   .dl-tag { font-size:.65rem; padding:.1rem .4rem; border-radius:3px; font-weight:600; letter-spacing:.03em; }
   .dl-tag.pencari { background:#f0c04030; color:var(--yellow); }
   .dl-tag.torbox { background:#4a9eff30; color:var(--blue); }
+  .dl-tag.soulseek { background:#1db95430; color:var(--green); }
 </style>
 </head>
 <body>
@@ -257,7 +259,7 @@ function refreshDownloads(){
     var html='';
     items.forEach(function(t){
       var src=t.source||'TorBox';
-      var srcClass=src==='PencariMusic'?'pencari':'torbox';
+      var srcClass=src==='PencariMusic'?'pencari':src==='Soulseek'?'soulseek':'torbox';
       var pct=0;
       if(t.total>0) pct=Math.round(t.downloaded/t.total*100);
       var meta='';
