@@ -637,6 +637,7 @@ def create_app(cfg: Config | None = None) -> Flask:
                     "--audio-quality", "0",
                     "--embed-metadata",
                     "--no-playlist",
+                    "--js-runtimes", "nodejs",
                     "-o", out_template,
                     url,
                 ]
