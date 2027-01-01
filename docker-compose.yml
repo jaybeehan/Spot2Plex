@@ -12,6 +12,7 @@ services:
       - OPENVPN_PASSWORD=${NORDVPN_PASS}
       - SERVER_COUNTRIES=${NORDVPN_COUNTRY:-United States}
       - FIREWALL_OUTBOUND_SUBNETS=192.168.0.0/24
+      - FIREWALL_VPN_INPUT_PORTS=50300
       - TZ=${TZ:-America/Denver}
     sysctls:
       - net.ipv6.conf.all.disable_ipv6=1
@@ -19,6 +20,7 @@ services:
       - "5155:5000"   # Spot2Plex web UI
       - "8088:8088"   # PencariMusic
       - "5030:5030"   # slskd web UI
+      - "50300:50300" # slskd listen port (Soulseek P2P)
     restart: unless-stopped
 
   prowlarr:
@@ -97,7 +99,7 @@ services:
       - SLSKD_NO_AUTH=true
       - SLSKD_DOWNLOADS_DIR=/music
       - SLSKD_NO_HTTPS=true
-      - SLSKD_NO_SHARE_SCAN=true
+      - SLSKD_SHARED_DIR=/music
       - TZ=${TZ:-America/Denver}
     volumes:
       - ./slskd-data:/app
