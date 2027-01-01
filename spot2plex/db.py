@@ -1,4 +1,5 @@
 import sqlite3
+import threading
 from pathlib import Path
 
 
@@ -6,12 +7,40 @@ class TrackDB:
     def __init__(self, db_path: str):
         self.db_path = db_path
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(db_path, check_same_thread=False)
-        self.conn.row_factory = sqlite3.Row
+        self._local = threading.local()
+        self._lock = threading.Lock()
         self._init_tables()
 
+    def _get_conn(self) -> sqlite3.Connection:
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = sqlite3.connect(self.db_path, timeout=30)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA busy_timeout=5000")
+            self._local.conn = conn
+        return conn
+
+    @property
+    def conn(self) -> sqlite3.Connection:
+        return self._get_conn()
+
+    def _write(self, sql: str, params=()) -> sqlite3.Cursor:
+        with self._lock:
+            cur = self.conn.execute(sql, params)
+            self.conn.commit()
+            return cur
+
+    def _write_many(self, statements: list[tuple[str, tuple]]):
+        with self._lock:
+            conn = self.conn
+            for sql, params in statements:
+                conn.execute(sql, params)
+            conn.commit()
+
     def _init_tables(self):
-        self.conn.executescript("""
+        conn = self._get_conn()
+        conn.executescript("""
             CREATE TABLE IF NOT EXISTS tracks (
                 spotify_uri TEXT PRIMARY KEY,
                 artist      TEXT NOT NULL,
@@ -74,14 +103,13 @@ class TrackDB:
                 UNIQUE(artist, album, title)
             );
         """)
-        self.conn.commit()
+        conn.commit()
         try:
-            self.conn.execute("SELECT retry_count FROM albums LIMIT 1")
+            conn.execute("SELECT retry_count FROM albums LIMIT 1")
         except sqlite3.OperationalError:
-            self.conn.execute("ALTER TABLE albums ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0")
-            self.conn.commit()
-        self.conn.execute("UPDATE tracks SET status='downloaded' WHERE status='done'")
-        self.conn.commit()
+            conn.execute("ALTER TABLE albums ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0")
+            conn.commit()
+        self._write("UPDATE tracks SET status='downloaded' WHERE status='done'")
 
     def is_track_known(self, spotify_uri: str) -> bool:
         row = self.conn.execute(
@@ -91,21 +119,19 @@ class TrackDB:
 
     def add_track(self, spotify_uri: str, artist: str, track_name: str,
                   album: str, isrc: str = ""):
-        self.conn.execute(
+        self._write(
             """INSERT OR IGNORE INTO tracks
                (spotify_uri, artist, track_name, album, isrc, status)
                VALUES (?, ?, ?, ?, ?, 'pending')""",
             (spotify_uri, artist, track_name, album, isrc),
         )
-        self.conn.commit()
 
     def mark_track_downloaded(self, spotify_uri: str, file_path: str):
-        self.conn.execute(
+        self._write(
             """UPDATE tracks SET status='downloaded', file_path=?,
                updated_at=CURRENT_TIMESTAMP WHERE spotify_uri=?""",
             (file_path, spotify_uri),
         )
-        self.conn.commit()
 
     def get_album_status(self, artist: str, album: str) -> str | None:
         row = self.conn.execute(
@@ -115,24 +141,26 @@ class TrackDB:
         return row["status"] if row else None
 
     def upsert_album(self, artist: str, album: str, **kwargs):
-        existing = self.conn.execute(
-            "SELECT id FROM albums WHERE artist=? AND album=?",
-            (artist, album),
-        ).fetchone()
-        if existing:
-            sets = ", ".join(f"{k}=?" for k in kwargs)
-            vals = list(kwargs.values()) + [artist, album]
-            self.conn.execute(
-                f"UPDATE albums SET {sets}, updated_at=CURRENT_TIMESTAMP "
-                f"WHERE artist=? AND album=?",
-                vals,
-            )
-        else:
-            cols = "artist, album" + ("," + ",".join(kwargs) if kwargs else "")
-            phs = "?, ?" + (",?" * len(kwargs))
-            vals = [artist, album] + list(kwargs.values())
-            self.conn.execute(f"INSERT INTO albums ({cols}) VALUES ({phs})", vals)
-        self.conn.commit()
+        with self._lock:
+            conn = self.conn
+            existing = conn.execute(
+                "SELECT id FROM albums WHERE artist=? AND album=?",
+                (artist, album),
+            ).fetchone()
+            if existing:
+                sets = ", ".join(f"{k}=?" for k in kwargs)
+                vals = list(kwargs.values()) + [artist, album]
+                conn.execute(
+                    f"UPDATE albums SET {sets}, updated_at=CURRENT_TIMESTAMP "
+                    f"WHERE artist=? AND album=?",
+                    vals,
+                )
+            else:
+                cols = "artist, album" + ("," + ",".join(kwargs) if kwargs else "")
+                phs = "?, ?" + (",?" * len(kwargs))
+                vals = [artist, album] + list(kwargs.values())
+                conn.execute(f"INSERT INTO albums ({cols}) VALUES ({phs})", vals)
+            conn.commit()
 
     def get_pending_albums(self) -> list[dict]:
         rows = self.conn.execute(
@@ -152,11 +180,10 @@ class TrackDB:
 
     def add_manual_file(self, file_path: str, artist: str, track_name: str,
                         album: str):
-        self.conn.execute(
+        self._write(
             "INSERT OR REPLACE INTO manual_files VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)",
             (file_path, artist, track_name, album),
         )
-        self.conn.commit()
 
     def is_manual_file(self, file_path: str) -> bool:
         row = self.conn.execute(
@@ -167,14 +194,14 @@ class TrackDB:
     # -- playlists --
 
     def upsert_playlist(self, pid: str, name: str, track_count: int):
-        self.conn.execute(
-            """INSERT INTO playlists (id, name, track_count)
-               VALUES (?, ?, ?)
+        self._write(
+            """INSERT INTO playlists (id, name, track_count, last_synced)
+               VALUES (?, ?, ?, CURRENT_TIMESTAMP)
                ON CONFLICT(id) DO UPDATE SET
-                 name=excluded.name, track_count=excluded.track_count""",
+                 name=excluded.name, track_count=excluded.track_count,
+                 last_synced=CURRENT_TIMESTAMP""",
             (pid, name, track_count),
         )
-        self.conn.commit()
 
     def get_playlists(self) -> list[dict]:
         rows = self.conn.execute(
@@ -183,20 +210,19 @@ class TrackDB:
         return [dict(r) for r in rows]
 
     def delete_playlist(self, pid: str):
-        self.conn.execute("DELETE FROM playlists WHERE id=?", (pid,))
-        self.conn.commit()
+        self._write("DELETE FROM playlists WHERE id=?", (pid,))
 
     # -- kv (spotify tokens, etc.) --
 
     def save_spotify_tokens(self, access_token: str, refresh_token: str):
-        for k, v in [("spotify_access", access_token),
-                     ("spotify_refresh", refresh_token)]:
-            self.conn.execute(
-                "INSERT INTO kv (key, value) VALUES (?, ?) "
-                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                (k, v),
-            )
-        self.conn.commit()
+        self._write_many([
+            ("INSERT INTO kv (key, value) VALUES (?, ?) "
+             "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+             ("spotify_access", access_token)),
+            ("INSERT INTO kv (key, value) VALUES (?, ?) "
+             "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+             ("spotify_refresh", refresh_token)),
+        ])
 
     def get_spotify_tokens(self) -> dict | None:
         rows = self.conn.execute(
@@ -209,21 +235,19 @@ class TrackDB:
                 "refresh_token": d.get("spotify_refresh", "")}
 
     def clear_spotify_tokens(self):
-        self.conn.execute("DELETE FROM kv WHERE key LIKE 'spotify_%'")
-        self.conn.commit()
+        self._write("DELETE FROM kv WHERE key LIKE 'spotify_%'")
 
     # -- review candidates --
 
     def add_review_candidate(self, artist: str, album: str, title: str,
                              magnet_url: str = "", download_url: str = "",
                              size: int = 0, seeders: int = 0, indexer: str = ""):
-        self.conn.execute(
+        self._write(
             """INSERT OR IGNORE INTO review_candidates
                (artist, album, title, magnet_url, download_url, size, seeders, indexer)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
             (artist, album, title, magnet_url, download_url, size, seeders, indexer),
         )
-        self.conn.commit()
 
     def get_review_candidates(self) -> list[dict]:
         rows = self.conn.execute(
@@ -248,25 +272,66 @@ class TrackDB:
         return row["c"] if row else 0
 
     def dismiss_review_candidate(self, candidate_id: int):
-        self.conn.execute(
+        self._write(
             "UPDATE review_candidates SET status='skipped' WHERE id=?",
             (candidate_id,),
         )
-        self.conn.commit()
 
     def dismiss_review_album(self, artist: str, album: str):
-        self.conn.execute(
+        self._write(
             "UPDATE review_candidates SET status='skipped' WHERE artist=? AND album=?",
             (artist, album),
         )
-        self.conn.commit()
 
     def clear_review_candidates(self, artist: str, album: str):
-        self.conn.execute(
+        self._write(
             "DELETE FROM review_candidates WHERE artist=? AND album=?",
             (artist, album),
         )
-        self.conn.commit()
+
+    # -- track queries used by sync --
+
+    def get_all_pending_tracks(self) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT * FROM tracks WHERE status='pending'"
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_not_found_albums(self) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT * FROM albums WHERE status IN ('not_found','no_link') ORDER BY artist"
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_stalled_albums(self, stall_hours: int) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT * FROM albums WHERE status IN ('submitted','downloading') "
+            "AND updated_at < datetime('now', ?)",
+            (f"-{stall_hours} hours",),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def count_pending_for_album(self, artist: str, album: str) -> int:
+        row = self.conn.execute(
+            "SELECT COUNT(*) c FROM tracks WHERE artist=? AND album=? AND status='pending'",
+            (artist, album),
+        ).fetchone()
+        return row["c"] if row else 0
+
+    def get_existing_review_keys(self) -> set[str]:
+        rows = self.conn.execute(
+            "SELECT artist || '|||' || album AS k FROM review_candidates WHERE status='pending'"
+        ).fetchall()
+        return {r["k"] for r in rows}
+
+    def delete_pending_review_candidates(self):
+        self._write("DELETE FROM review_candidates WHERE status='pending'")
+
+    def mark_track_status(self, spotify_uri: str, status: str):
+        self._write(
+            "UPDATE tracks SET status=?, updated_at=CURRENT_TIMESTAMP WHERE spotify_uri=?",
+            (status, spotify_uri),
+        )
 
     # -- stats --
 
@@ -295,32 +360,39 @@ class TrackDB:
         }
 
     def reset_errors(self) -> int:
-        cur = self.conn.execute(
-            "UPDATE albums SET status='pending', updated_at=CURRENT_TIMESTAMP "
-            "WHERE status='error'"
-        )
-        self.conn.commit()
-        return cur.rowcount
+        with self._lock:
+            cur = self.conn.execute(
+                "UPDATE albums SET status='pending', updated_at=CURRENT_TIMESTAMP "
+                "WHERE status='error'"
+            )
+            self.conn.commit()
+            return cur.rowcount
 
     def reset_not_found(self) -> int:
-        cur = self.conn.execute(
-            "UPDATE albums SET status='pending', updated_at=CURRENT_TIMESTAMP "
-            "WHERE status IN ('not_found','no_link')"
-        )
-        self.conn.commit()
-        return cur.rowcount
+        with self._lock:
+            cur = self.conn.execute(
+                "UPDATE albums SET status='pending', updated_at=CURRENT_TIMESTAMP "
+                "WHERE status IN ('not_found','no_link')"
+            )
+            self.conn.commit()
+            return cur.rowcount
 
     def reset_downloaded(self) -> int:
-        self.conn.execute(
-            "UPDATE tracks SET status='pending', file_path=NULL, "
-            "updated_at=CURRENT_TIMESTAMP WHERE status='downloaded'"
-        )
-        cur = self.conn.execute(
-            "UPDATE albums SET status='pending', updated_at=CURRENT_TIMESTAMP "
-            "WHERE status='done'"
-        )
-        self.conn.commit()
-        return cur.rowcount
+        with self._lock:
+            conn = self.conn
+            conn.execute(
+                "UPDATE tracks SET status='pending', file_path=NULL, "
+                "updated_at=CURRENT_TIMESTAMP WHERE status='downloaded'"
+            )
+            cur = conn.execute(
+                "UPDATE albums SET status='pending', updated_at=CURRENT_TIMESTAMP "
+                "WHERE status='done'"
+            )
+            conn.commit()
+            return cur.rowcount
 
     def close(self):
-        self.conn.close()
+        conn = getattr(self._local, "conn", None)
+        if conn:
+            conn.close()
+            self._local.conn = None

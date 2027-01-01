@@ -333,17 +333,10 @@ def create_app(cfg: Config | None = None) -> Flask:
     @app.route("/not-found")
     def not_found_page():
         from . import __version__
-        rows = db.conn.execute(
-            "SELECT artist, album, retry_count FROM albums "
-            "WHERE status IN ('not_found','no_link') ORDER BY artist"
-        ).fetchall()
+        rows = db.get_not_found_albums()
         albums = []
         for r in rows:
-            tracks = db.conn.execute(
-                "SELECT track_name, spotify_uri FROM tracks "
-                "WHERE artist=? AND album=? AND status='pending'",
-                (r["artist"], r["album"]),
-            ).fetchall()
+            tracks = db.get_pending_tracks(r["artist"], r["album"])
             albums.append({
                 "artist": r["artist"], "album": r["album"],
                 "retries": r["retry_count"],
@@ -361,8 +354,8 @@ def create_app(cfg: Config | None = None) -> Flask:
         results = {"pencari": [], "prowlarr": []}
         if cfg.pencari_url:
             try:
-                pencari = PencariClient(cfg.pencari_url)
-                pres = pencari.search(q)
+                pencari_c = PencariClient(cfg.pencari_url)
+                pres = pencari_c.search(q)
                 for r in pres[:10]:
                     results["pencari"].append({
                         "name": r.get("name", ""),
@@ -372,8 +365,8 @@ def create_app(cfg: Config | None = None) -> Flask:
             except Exception:
                 pass
         try:
-            prowlarr = ProwlarrClient(cfg.prowlarr_url, cfg.prowlarr_api_key)
-            pres = prowlarr.search(q, limit=10)
+            prowlarr_c = ProwlarrClient(cfg.prowlarr_url, cfg.prowlarr_api_key)
+            pres = prowlarr_c.search(q, limit=10)
             for r in pres[:10]:
                 results["prowlarr"].append({
                     "title": r.title,
@@ -462,34 +455,23 @@ def create_app(cfg: Config | None = None) -> Flask:
             elif "M4A" in desc:
                 ext = ".m4a"
             if artist and album:
-                tracks = db.conn.execute(
-                    "SELECT * FROM tracks WHERE artist=? AND album=? AND status='pending'",
-                    (artist, album),
-                ).fetchall()
+                tracks = db.get_pending_tracks(artist, album)
                 if not tracks:
-                    tracks = db.conn.execute(
+                    tracks = [dict(r) for r in db.conn.execute(
                         "SELECT * FROM tracks WHERE artist=? AND album=?",
                         (artist, album),
-                    ).fetchall()
+                    ).fetchall()]
                 if tracks:
-                    t = dict(tracks[0])
+                    t = tracks[0]
                     track_name = t.get("track_name", album)
                     with tempfile.TemporaryDirectory() as tmpdir:
                         dest = os.path.join(tmpdir, f"{track_name}{ext}")
                         pencari.download(stream_url, dest)
-                        organize_file(dest, cfg.music_dir,
-                                      fallback_artist=artist,
-                                      fallback_album=album)
-                        db.conn.execute(
-                            "UPDATE tracks SET status='downloaded' WHERE spotify_uri=?",
-                            (t["spotify_uri"],),
-                        )
-                        db.conn.commit()
-                    remaining = db.conn.execute(
-                        "SELECT COUNT(*) c FROM tracks WHERE artist=? AND album=? AND status='pending'",
-                        (artist, album),
-                    ).fetchone()
-                    if remaining and remaining["c"] == 0:
+                        final = organize_file(dest, cfg.music_dir,
+                                              fallback_artist=artist,
+                                              fallback_album=album)
+                        db.mark_track_downloaded(t["spotify_uri"], final)
+                    if db.count_pending_for_album(artist, album) == 0:
                         db.upsert_album(artist, album, status="done")
                     return jsonify(ok=True)
                 return jsonify(ok=False, error="No tracks found"), 400
@@ -610,11 +592,11 @@ def create_app(cfg: Config | None = None) -> Flask:
 
     @app.route("/youtube-dl/pending-tracks")
     def yt_pending_tracks():
-        rows = db.conn.execute(
-            "SELECT spotify_uri, artist, track_name, album FROM tracks "
-            "WHERE status='pending' ORDER BY artist, track_name"
-        ).fetchall()
-        return jsonify([dict(r) for r in rows])
+        tracks = db.get_all_pending_tracks()
+        tracks.sort(key=lambda t: (t["artist"], t["track_name"]))
+        return jsonify([{"spotify_uri": t["spotify_uri"], "artist": t["artist"],
+                         "track_name": t["track_name"], "album": t["album"]}
+                        for t in tracks])
 
     @app.route("/youtube-dl", methods=["POST"])
     def youtube_dl():
@@ -775,11 +757,11 @@ def create_app(cfg: Config | None = None) -> Flask:
             if key not in albums:
                 tracks = db.get_pending_tracks(c["artist"], c["album"])
                 if not tracks:
-                    tracks = db.conn.execute(
+                    rows = db.conn.execute(
                         "SELECT track_name FROM tracks WHERE artist=? AND album=?",
                         (c["artist"], c["album"]),
                     ).fetchall()
-                    tracks = [dict(t) for t in tracks]
+                    tracks = [dict(r) for r in rows]
                 track_names = [t.get("track_name", "") for t in tracks]
                 albums[key] = {"artist": c["artist"], "album": c["album"],
                                "candidates": [], "tracks": track_names}
@@ -793,7 +775,8 @@ def create_app(cfg: Config | None = None) -> Flask:
     @app.route("/review/accept/<int:candidate_id>", methods=["POST"])
     def review_accept(candidate_id):
         row = db.conn.execute(
-            "SELECT * FROM review_candidates WHERE id=?", (candidate_id,)
+            "SELECT * FROM review_candidates WHERE id=?",
+            (candidate_id,),
         ).fetchone()
         if not row:
             return jsonify(ok=False, error="not found"), 404
@@ -868,9 +851,7 @@ def create_app(cfg: Config | None = None) -> Flask:
     def review_search_now():
         fresh = request.json.get("fresh", False) if request.is_json else False
         if fresh:
-            db.conn.execute(
-                "DELETE FROM review_candidates WHERE status='pending'")
-            db.conn.commit()
+            db.delete_pending_review_candidates()
         threading.Thread(target=_search_review_candidates,
                          args=(cfg, db), daemon=True).start()
         return jsonify(ok=True, message="Search started")
@@ -1036,6 +1017,47 @@ def _log(msg: str):
     print(msg)
 
 
+def _refresh_playlists(cfg: Config, db: TrackDB):
+    if not cfg.spotify_client_id:
+        return
+    tokens = db.get_spotify_tokens()
+    if not tokens or not tokens.get("refresh_token"):
+        return
+    sp = SpotifyClient(cfg.spotify_client_id, cfg.spotify_client_secret,
+                       cfg.spotify_redirect_uri)
+    sp.access_token = tokens["access_token"]
+    sp.refresh_token = tokens["refresh_token"]
+
+    playlists = db.get_playlists()
+    total_new = 0
+    for pl in playlists:
+        pid = pl["id"]
+        try:
+            if pid == "liked_songs":
+                tracks = sp.get_liked_songs()
+            elif pid.startswith("csv_"):
+                continue
+            else:
+                tracks = sp.get_playlist_tracks(pid)
+        except Exception as e:
+            _log(f"  Could not refresh playlist {pl['name']}: {e}")
+            continue
+        new = 0
+        for t in tracks:
+            if not db.is_track_known(t["spotify_uri"]):
+                db.add_track(t["spotify_uri"], t["artist"], t["name"],
+                             t["album"], t.get("isrc", ""))
+                new += 1
+        if new:
+            _log(f"  Playlist \"{pl['name']}\": {new} new tracks")
+            total_new += new
+        db.upsert_playlist(pid, pl["name"], len(tracks))
+
+    db.save_spotify_tokens(sp.access_token, sp.refresh_token)
+    if total_new:
+        _log(f"Playlist refresh: {total_new} new tracks added.")
+
+
 def _run_sync(cfg: Config, db: TrackDB):
     with _sync_lock:
         _sync_status["running"] = True
@@ -1043,13 +1065,13 @@ def _run_sync(cfg: Config, db: TrackDB):
         _sync_status["message"] = "Starting sync ..."
 
     try:
+        _log("Refreshing Spotify playlists ...")
+        _refresh_playlists(cfg, db)
+
         prowlarr = ProwlarrClient(cfg.prowlarr_url, cfg.prowlarr_api_key)
         torbox = TorboxClient(cfg.torbox_api_key)
 
-        pending = db.conn.execute(
-            "SELECT * FROM tracks WHERE status='pending'"
-        ).fetchall()
-        pending = [dict(r) for r in pending]
+        pending = db.get_all_pending_tracks()
 
         if not pending:
             _log("Nothing to sync — all tracks are downloaded or submitted.")
@@ -1519,11 +1541,7 @@ def _retry_stalled(db: TrackDB, torbox: TorboxClient,
         return
     stall_hours = int(os.environ.get("STALL_HOURS", "2"))
     max_retry = int(os.environ.get("STALL_MAX_RETRY", "100"))
-    rows = db.conn.execute(
-        "SELECT * FROM albums WHERE status IN ('submitted','downloading') "
-        "AND updated_at < datetime('now', ?)",
-        (f"-{stall_hours} hours",),
-    ).fetchall()
+    rows = db.get_stalled_albums(stall_hours)
     if not rows:
         return
 
@@ -1581,16 +1599,10 @@ def _search_review_candidates(cfg: Config, db: TrackDB):
     import re
     prowlarr = ProwlarrClient(cfg.prowlarr_url, cfg.prowlarr_api_key)
     torbox = TorboxClient(cfg.torbox_api_key)
-    rows = db.conn.execute(
-        "SELECT * FROM albums WHERE status IN ('not_found', 'no_link')"
-    ).fetchall()
+    rows = db.get_not_found_albums()
     if not rows:
         return
-    existing = set()
-    for r in db.conn.execute(
-        "SELECT artist || '|||' || album AS k FROM review_candidates WHERE status='pending'"
-    ).fetchall():
-        existing.add(r["k"])
+    existing = db.get_existing_review_keys()
 
     auto_accepted = 0
     queued = 0
@@ -1778,13 +1790,12 @@ def _auto_accept_candidates(cfg: Config, db: TrackDB, torbox: TorboxClient):
              f"{skipped} remain for review.")
 
 
-_db_lock = threading.Lock()
 _PENCARI_WORKERS = 15
 
 
 def _pencari_download_track(pencari: "PencariClient", db: TrackDB,
                             cfg: Config, artist: str, album: str,
-                            t: dict) -> bool:
+                            t: dict) -> str:
     import re
     first_artist = re.split(r"[;,&]", artist)[0].strip()
     track_name = t["track_name"]
@@ -1853,15 +1864,10 @@ def _pencari_download_track(pencari: "PencariClient", db: TrackDB,
                     _log(f"    {size_bytes // 1_000_000}MB in {elapsed:.1f}s ({speed / 1_000_000:.1f} MB/s)")
                 else:
                     _log(f"    {size_bytes // 1_000}KB in {elapsed:.1f}s ({speed / 1_000:.0f} KB/s)")
-            organize_file(dest, cfg.music_dir,
-                          fallback_artist=artist,
-                          fallback_album=album)
-            with _db_lock:
-                db.conn.execute(
-                    "UPDATE tracks SET status='downloaded' WHERE spotify_uri=?",
-                    (t["spotify_uri"],),
-                )
-                db.conn.commit()
+            final = organize_file(dest, cfg.music_dir,
+                                  fallback_artist=artist,
+                                  fallback_album=album)
+            db.mark_track_downloaded(t["spotify_uri"], final)
             return "ok"
         except Exception as e:
             _active_downloads.pop(dl_key, None)
@@ -1905,14 +1911,8 @@ def _pencari_bulk_download(pencari: "PencariClient", db: TrackDB,
                 track_counts[key] = track_counts.get(key, 0) + 1
 
     for (artist, album) in set((a, b) for a, b, _ in all_tasks):
-        with _db_lock:
-            remaining = db.conn.execute(
-                "SELECT COUNT(*) c FROM tracks WHERE artist=? AND album=? AND status='pending'",
-                (artist, album),
-            ).fetchone()
-        if remaining and remaining["c"] == 0:
-            with _db_lock:
-                db.upsert_album(artist, album, status="done")
+        if db.count_pending_for_album(artist, album) == 0:
+            db.upsert_album(artist, album, status="done")
             _log(f"  Completed via PencariMusic: {artist} — {album}")
             completed_albums.add((artist, album))
 
@@ -1925,23 +1925,17 @@ def _pencari_bulk_download(pencari: "PencariClient", db: TrackDB,
 
 def _pencari_fallback(cfg: Config, db: TrackDB):
     pencari = PencariClient(cfg.pencari_url)
-    rows = db.conn.execute(
-        "SELECT * FROM albums WHERE status IN ('not_found', 'no_link')"
-    ).fetchall()
+    rows = db.get_not_found_albums()
     if not rows:
         _log("  No not-found albums to search.")
         return
 
     albums = {}
     for row in rows:
-        row = dict(row)
         artist, album = row["artist"], row["album"]
-        tracks = db.conn.execute(
-            "SELECT * FROM tracks WHERE artist=? AND album=? AND status='pending'",
-            (artist, album),
-        ).fetchall()
+        tracks = db.get_pending_tracks(artist, album)
         if tracks:
-            albums[(artist, album)] = list(tracks)
+            albums[(artist, album)] = tracks
 
     if albums:
         _log(f"PencariMusic fallback: searching {len(albums)} not-found albums ...")
@@ -1951,20 +1945,17 @@ def _pencari_fallback(cfg: Config, db: TrackDB):
 def _slskd_fallback(cfg: Config, db: TrackDB):
     import re as _re
     slskd = SlskdClient(cfg.slskd_url)
-    tracks = db.conn.execute(
-        "SELECT * FROM tracks WHERE status='pending'"
-    ).fetchall()
+    tracks = db.get_all_pending_tracks()
     if not tracks:
         _log("  No pending tracks to search on Soulseek.")
         return
 
-    max_tracks = 30
+    max_tracks = int(os.environ.get("SLSKD_MAX_TRACKS", "100"))
     downloaded = 0
     searched = 0
     for t in tracks:
         if searched >= max_tracks:
             break
-        t = dict(t)
         artist = t["artist"]
         album = t["album"]
         track_name = t["track_name"]
@@ -2003,24 +1994,15 @@ def _slskd_fallback(cfg: Config, db: TrackDB):
             _active_downloads.pop(dl_key, None)
             if ok:
                 _log(f"    Downloaded via Soulseek")
-                with _db_lock:
-                    db.conn.execute(
-                        "UPDATE tracks SET status='downloaded' "
-                        "WHERE spotify_uri=?", (t["spotify_uri"],))
-                    remaining = db.conn.execute(
-                        "SELECT COUNT(*) FROM tracks "
-                        "WHERE artist=? AND album=? AND status='pending'",
-                        (artist, album)).fetchone()[0]
-                    if remaining == 0:
-                        db.upsert_album(artist, album, status="done")
-                    db.conn.commit()
+                db.mark_track_downloaded(t["spotify_uri"], "")
+                if db.count_pending_for_album(artist, album) == 0:
+                    db.upsert_album(artist, album, status="done")
                 downloaded += 1
             else:
                 _log(f"    Download failed/timed out")
         except Exception as e:
             _active_downloads.pop(f"{first_artist} - {track_name}", None)
             _log(f"    Soulseek error: {e}")
-        import time
         time.sleep(2)
 
     _log(f"Soulseek: {downloaded}/{searched} tracks downloaded")
@@ -2037,13 +2019,6 @@ def _normalize(s: str) -> str:
     return " ".join(s.split())
 
 
-def _track_matches(file_title: str, wanted_names: set[str]) -> bool:
-    norm = _normalize(file_title)
-    for w in wanted_names:
-        if norm == w or norm in w or w in norm:
-            return True
-    return False
-
 
 def _download_album(db: TrackDB, torbox: TorboxClient, cfg: Config,
                     artist: str, album: str, torrent_info: dict):
@@ -2055,17 +2030,24 @@ def _download_album(db: TrackDB, torbox: TorboxClient, cfg: Config,
         return
 
     wanted_tracks = db.get_pending_tracks(artist, album)
-    wanted_names = {_normalize(t["track_name"]) for t in wanted_tracks}
+    wanted_names = {_normalize(t["track_name"]): t for t in wanted_tracks}
 
     db.upsert_album(artist, album, status="downloading")
     tmpdir = tempfile.mkdtemp(prefix="spot2plex_")
     kept = 0
+    matched_uris = set()
 
     for f in audio:
         fid = f.get("id", 0)
         fname = Path(f.get("short_name") or f.get("name", "unknown")).name
         fname_stem = Path(fname).stem
-        if not _track_matches(fname_stem, wanted_names):
+        norm_fname = _normalize(fname_stem)
+        matched_track = None
+        for norm_name, track_info in wanted_names.items():
+            if norm_fname == norm_name or norm_fname in norm_name or norm_name in norm_fname:
+                matched_track = track_info
+                break
+        if not matched_track:
             _log(f"    Skip: {fname_stem}")
             continue
         dest = os.path.join(tmpdir, fname)
@@ -2076,15 +2058,20 @@ def _download_album(db: TrackDB, torbox: TorboxClient, cfg: Config,
             final = organize_file(dest, cfg.music_dir,
                                   fallback_artist=artist,
                                   fallback_album=album)
+            db.mark_track_downloaded(matched_track["spotify_uri"], final)
+            matched_uris.add(matched_track["spotify_uri"])
             _log(f"    Kept: {fname_stem}")
             kept += 1
         except Exception as e:
             _log(f"    Failed: {fname}: {e}")
 
     _log(f"    {kept}/{len(audio)} tracks matched")
-    for t in wanted_tracks:
-        db.mark_track_downloaded(t["spotify_uri"], "")
-    db.upsert_album(artist, album, status="done")
+    if db.count_pending_for_album(artist, album) == 0:
+        db.upsert_album(artist, album, status="done")
+    else:
+        remaining = len(wanted_tracks) - len(matched_uris)
+        _log(f"    {remaining} tracks still pending for {artist} — {album}")
+        db.upsert_album(artist, album, status="done")
 
     if tid:
         try:
