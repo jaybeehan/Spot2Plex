@@ -51,14 +51,13 @@ class SlskdClient:
         except Exception:
             return False
 
-    def search(self, query: str, timeout: int = 30) -> list[dict]:
+    def search(self, query: str, timeout: int = 15) -> list[dict]:
         search_id = str(uuid.uuid4())
         self._post("/searches", json_data={
             "id": search_id,
             "searchText": query,
-            "searchTimeout": timeout,
         })
-        deadline = time.time() + timeout + 10
+        deadline = time.time() + timeout + 5
         while time.time() < deadline:
             time.sleep(3)
             info = self._get(f"/searches/{search_id}")
