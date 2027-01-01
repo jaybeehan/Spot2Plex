@@ -337,6 +337,9 @@ def create_app(cfg: Config | None = None) -> Flask:
         albums = []
         for r in rows:
             tracks = db.get_pending_tracks(r["artist"], r["album"])
+            if not tracks:
+                db.upsert_album(r["artist"], r["album"], status="done")
+                continue
             albums.append({
                 "artist": r["artist"], "album": r["album"],
                 "retries": r["retry_count"],
@@ -649,6 +652,12 @@ def create_app(cfg: Config | None = None) -> Flask:
                 final = organize_file(src, cfg.music_dir)
                 if track_uri:
                     db.mark_track_downloaded(track_uri, final)
+                    row = db.conn.execute(
+                        "SELECT artist, album FROM tracks WHERE spotify_uri=?",
+                        (track_uri,),
+                    ).fetchone()
+                    if row and db.count_pending_for_album(row["artist"], row["album"]) == 0:
+                        db.upsert_album(row["artist"], row["album"], status="done")
                 _yt_status[dl_id] = {"state": "done", "url": url,
                                      "file": os.path.basename(final), "error": ""}
 
