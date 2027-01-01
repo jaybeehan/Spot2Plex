@@ -340,13 +340,15 @@ def create_app(cfg: Config | None = None) -> Flask:
         albums = []
         for r in rows:
             tracks = db.conn.execute(
-                "SELECT track_name FROM tracks WHERE artist=? AND album=?",
+                "SELECT track_name, spotify_uri FROM tracks "
+                "WHERE artist=? AND album=? AND status='pending'",
                 (r["artist"], r["album"]),
             ).fetchall()
             albums.append({
                 "artist": r["artist"], "album": r["album"],
                 "retries": r["retry_count"],
-                "tracks": [t["track_name"] for t in tracks],
+                "tracks": [{"name": t["track_name"],
+                            "uri": t["spotify_uri"]} for t in tracks],
             })
         return render_template("not_found.html", albums=albums,
                                version=__version__)

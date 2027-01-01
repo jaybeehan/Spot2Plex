@@ -96,7 +96,17 @@
       <button class="btn-dismiss" onclick="dismiss(this, '{{ a.artist|e }}', '{{ a.album|e }}')">Dismiss</button>
     </div>
     {% if a.tracks %}
-    <div class="tracks">Looking for: {{ a.tracks | join(", ") }}</div>
+    <div class="tracks">
+      {% for t in a.tracks %}
+      <div style="display:flex;align-items:center;gap:.4rem;margin-bottom:.3rem;flex-wrap:wrap;">
+        <span style="flex:1;min-width:150px;">{{ t.name }}</span>
+        <input type="text" class="yt-input" data-uri="{{ t.uri }}" placeholder="YouTube URL..."
+               style="flex:2;min-width:180px;padding:.3rem .5rem;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--text);font-size:.75rem;">
+        <button class="btn btn-green" style="font-size:.7rem;padding:.25rem .5rem;"
+                onclick="ytRipTrack(this)">Rip</button>
+      </div>
+      {% endfor %}
+    </div>
     {% endif %}
     <div class="actions">
       <button class="btn btn-green" onclick="toggleSearch(this)">Search</button>
@@ -294,6 +304,48 @@ function setStatus(card, msg, type) {
 function updateCount() {
   var visible = document.querySelectorAll('.card:not([style*="display: none"])').length;
   document.getElementById('album-count').textContent = visible + ' albums';
+}
+
+function ytRipTrack(btn) {
+  var row = btn.parentElement;
+  var input = row.querySelector('.yt-input');
+  var url = input.value.trim();
+  if (!url) return;
+  var trackUri = input.dataset.uri;
+  btn.disabled = true; btn.textContent = '...';
+  fetch('/youtube-dl', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({url: url, track_uri: trackUri})
+  }).then(function(r) { return r.json(); })
+    .then(function(d) {
+      if (!d.ok) {
+        btn.textContent = (d.error || 'Error').slice(0, 15);
+        btn.style.background = 'var(--red)';
+        btn.disabled = false;
+        return;
+      }
+      btn.textContent = 'Ripping...';
+      var poll = setInterval(function() {
+        fetch('/youtube-dl/status/' + d.id)
+          .then(function(r) { return r.json(); })
+          .then(function(s) {
+            if (s.state === 'done') {
+              clearInterval(poll);
+              btn.textContent = 'Done';
+              btn.style.background = 'var(--green)';
+              input.style.borderColor = 'var(--green)';
+              row.style.opacity = '.4';
+            } else if (s.state === 'error') {
+              clearInterval(poll);
+              btn.textContent = 'Error';
+              btn.style.background = 'var(--red)';
+              btn.disabled = false;
+              setStatus(row.closest('.card'), s.error || 'Failed', 'err');
+            }
+          });
+      }, 2000);
+    });
 }
 
 function esc(s) {
