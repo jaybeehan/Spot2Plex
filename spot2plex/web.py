@@ -386,7 +386,7 @@ def create_app(cfg: Config | None = None) -> Flask:
         if cfg.slskd_url:
             try:
                 slskd = SlskdClient(cfg.slskd_url)
-                responses = slskd.search(q, timeout=15)
+                responses = slskd.search(q)
                 for resp in responses[:10]:
                     username = resp.get("username", "")
                     for f in resp.get("files", [])[:3]:
@@ -1812,7 +1812,7 @@ def _slskd_fallback(cfg: Config, db: TrackDB):
         _log(f"  Soulseek: {first_artist} — {track_name}")
         searched += 1
         try:
-            responses = slskd.search(query, timeout=20)
+            responses = slskd.search(query)
             result = slskd.find_best_audio(responses, first_artist, track_name)
             if not result:
                 _log(f"    Not found on Soulseek")
