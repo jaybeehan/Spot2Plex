@@ -372,7 +372,7 @@ class TrackDB:
         with self._lock:
             cur = self.conn.execute(
                 "UPDATE albums SET status='pending', updated_at=CURRENT_TIMESTAMP "
-                "WHERE status IN ('not_found','no_link')"
+                "WHERE status IN ('not_found','no_link','dismissed')"
             )
             self.conn.commit()
             return cur.rowcount
