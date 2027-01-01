@@ -604,6 +604,65 @@ def create_app(cfg: Config | None = None) -> Flask:
         flash(f"Cleaned {deleted} torrents from TorBox ({len(torrents) - deleted} remaining).", "success")
         return redirect(url_for("index"))
 
+    _yt_status = {}
+
+    @app.route("/youtube-dl", methods=["POST"])
+    def youtube_dl():
+        data = request.get_json()
+        url = (data.get("url") or "").strip()
+        if not url:
+            return jsonify(ok=False, error="No URL provided"), 400
+
+        dl_id = hashlib.md5(url.encode()).hexdigest()[:8]
+        _yt_status[dl_id] = {"state": "downloading", "url": url, "error": ""}
+
+        def _run():
+            import subprocess
+            with tempfile.TemporaryDirectory() as tmpdir:
+                out_template = os.path.join(tmpdir, "%(title)s.%(ext)s")
+                cmd = [
+                    "yt-dlp", "-x",
+                    "--audio-format", "flac",
+                    "--audio-quality", "0",
+                    "--embed-metadata",
+                    "--no-playlist",
+                    "-o", out_template,
+                    url,
+                ]
+                try:
+                    subprocess.run(cmd, check=True, capture_output=True,
+                                   text=True, timeout=300)
+                except subprocess.CalledProcessError as e:
+                    _yt_status[dl_id] = {"state": "error", "url": url,
+                                         "error": (e.stderr or str(e))[:200]}
+                    return
+                except subprocess.TimeoutExpired:
+                    _yt_status[dl_id] = {"state": "error", "url": url,
+                                         "error": "Download timed out (5 min)"}
+                    return
+                files = [f for f in os.listdir(tmpdir)
+                         if f.endswith(('.flac', '.mp3', '.m4a', '.opus',
+                                        '.ogg', '.wav'))]
+                if not files:
+                    _yt_status[dl_id] = {"state": "error", "url": url,
+                                         "error": "No audio file produced"}
+                    return
+                src = os.path.join(tmpdir, files[0])
+                final = organize_file(src, cfg.music_dir)
+                _yt_status[dl_id] = {"state": "done", "url": url,
+                                     "file": os.path.basename(final), "error": ""}
+
+        t = threading.Thread(target=_run, daemon=True)
+        t.start()
+        return jsonify(ok=True, id=dl_id)
+
+    @app.route("/youtube-dl/status/<dl_id>")
+    def youtube_dl_status(dl_id):
+        status = _yt_status.get(dl_id)
+        if not status:
+            return jsonify(state="unknown"), 404
+        return jsonify(status)
+
     @app.route("/review")
     def review():
         from . import __version__

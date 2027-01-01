@@ -180,6 +180,19 @@
     <div id="manual-search-results" style="margin-top:.6rem;max-height:400px;overflow-y:auto;"></div>
   </div>
 
+  <!-- YouTube Rip -->
+  <div class="card">
+    <h3 style="margin-bottom:.6rem;">YouTube Rip</h3>
+    <div class="row">
+      <div class="grow">
+        <input type="text" id="yt-url-input" placeholder="Paste YouTube URL..."
+               onkeydown="if(event.key==='Enter'){event.preventDefault();ytDownload();}">
+      </div>
+      <button type="button" class="btn btn-green" id="yt-dl-btn" onclick="ytDownload()">Download</button>
+    </div>
+    <div id="yt-status" style="margin-top:.6rem;font-size:.85rem;color:var(--dim);"></div>
+  </div>
+
   <!-- Active Downloads -->
   <div class="card" id="downloads-card" style="display:none;">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.8rem;">
@@ -393,6 +406,47 @@ function manualSubmitProwlarr(btn,dataStr){
   }).then(function(r){return r.json()}).then(function(d){
     if(d.ok){btn.textContent='Submitted';btn.style.background='var(--green)';}
     else{btn.textContent=(d.error||'Error').slice(0,30);btn.style.background='var(--red)';}
+  });
+}
+
+function ytDownload(){
+  var input=document.getElementById('yt-url-input');
+  var url=input.value.trim();
+  if(!url)return;
+  var btn=document.getElementById('yt-dl-btn');
+  var status=document.getElementById('yt-status');
+  btn.disabled=true;btn.textContent='...';
+  status.textContent='Starting download...';
+  fetch('/youtube-dl',{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({url:url})
+  }).then(function(r){return r.json()}).then(function(d){
+    if(!d.ok){
+      status.innerHTML='<span style="color:var(--red);">'+(d.error||'Failed')+'</span>';
+      btn.disabled=false;btn.textContent='Download';
+      return;
+    }
+    var dlId=d.id;
+    status.textContent='Downloading and converting to FLAC...';
+    var poll=setInterval(function(){
+      fetch('/youtube-dl/status/'+dlId)
+        .then(function(r){return r.json()})
+        .then(function(s){
+          if(s.state==='done'){
+            clearInterval(poll);
+            status.innerHTML='<span style="color:var(--green);">Done: '+esc(s.file)+'</span>';
+            btn.disabled=false;btn.textContent='Download';
+            input.value='';
+          } else if(s.state==='error'){
+            clearInterval(poll);
+            status.innerHTML='<span style="color:var(--red);">'+esc(s.error)+'</span>';
+            btn.disabled=false;btn.textContent='Download';
+          }
+        });
+    },2000);
+  }).catch(function(e){
+    status.innerHTML='<span style="color:var(--red);">'+e.message+'</span>';
+    btn.disabled=false;btn.textContent='Download';
   });
 }
 </script>
