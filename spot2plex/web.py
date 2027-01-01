@@ -1788,77 +1788,81 @@ def _pencari_fallback(cfg: Config, db: TrackDB):
 
 
 def _slskd_fallback(cfg: Config, db: TrackDB):
+    import re as _re
     slskd = SlskdClient(cfg.slskd_url)
-    rows = db.conn.execute(
-        "SELECT * FROM albums WHERE status IN ('not_found', 'no_link')"
+    tracks = db.conn.execute(
+        "SELECT * FROM tracks WHERE status='pending'"
     ).fetchall()
-    if not rows:
-        _log("  No not-found albums to search on Soulseek.")
+    if not tracks:
+        _log("  No pending tracks to search on Soulseek.")
         return
 
+    max_tracks = 30
     downloaded = 0
     searched = 0
-    max_search = 15
-    for row in rows:
-        if searched >= max_search:
+    for t in tracks:
+        if searched >= max_tracks:
             break
-        row = dict(row)
-        artist, album = row["artist"], row["album"]
-        tracks = db.conn.execute(
-            "SELECT * FROM tracks WHERE artist=? AND album=? AND status='pending'",
-            (artist, album),
-        ).fetchall()
-        if not tracks:
-            continue
-
+        t = dict(t)
+        artist = t["artist"]
+        album = t["album"]
+        track_name = t["track_name"]
+        first_artist = _re.split(r"[;,&]", artist)[0].strip()
+        query = f"{first_artist} {track_name}"
+        _log(f"  Soulseek: {first_artist} — {track_name}")
         searched += 1
-        for t in tracks:
-            t = dict(t)
-            track_name = t["track_name"]
-            query = f"{artist} {track_name}"
-            _log(f"  Soulseek: {artist} — {track_name}")
-            try:
-                responses = slskd.search(query, timeout=20)
-                result = slskd.find_best_audio(responses, artist, track_name)
-                if not result:
-                    _log(f"    Not found on Soulseek")
-                    continue
-                username, file_info = result
-                filename = file_info["filename"]
-                ext = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
-                short_name = filename.split(chr(92))[-1]
-                dl_key = f"{artist} - {track_name}"
-                _log(f"    Found: {short_name} from {username}")
-                _active_downloads[dl_key] = {
-                    "name": dl_key, "source": "Soulseek",
-                    "downloaded": 0, "total": file_info.get("size", 0),
-                    "speed": 0, "format": ext.lstrip(".").upper(),
+        try:
+            responses = slskd.search(query, timeout=20)
+            result = slskd.find_best_audio(responses, first_artist, track_name)
+            if not result:
+                _log(f"    Not found on Soulseek")
+                continue
+            username, file_info = result
+            filename = file_info["filename"]
+            ext = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+            short_name = filename.split(chr(92))[-1]
+            dl_key = f"{first_artist} - {track_name}"
+            _log(f"    Found: {short_name} from {username}")
+            _active_downloads[dl_key] = {
+                "name": dl_key, "source": "Soulseek",
+                "downloaded": 0, "total": file_info.get("size", 0),
+                "speed": 0, "format": ext.lstrip(".").upper(),
+            }
+            slskd.download(username, file_info)
+            def _slskd_progress(dl_bytes, total, speed, _k=dl_key, _e=ext):
+                _active_downloads[_k] = {
+                    "name": _k, "source": "Soulseek",
+                    "downloaded": dl_bytes, "total": total,
+                    "speed": speed, "format": _e.lstrip(".").upper(),
                 }
-                slskd.download(username, file_info)
-                def _slskd_progress(dl_bytes, total, speed, _k=dl_key, _e=ext):
-                    _active_downloads[_k] = {
-                        "name": _k, "source": "Soulseek",
-                        "downloaded": dl_bytes, "total": total,
-                        "speed": speed, "format": _e.lstrip(".").upper(),
-                    }
-                ok = slskd.wait_for_download(
-                    username, filename, timeout=300,
-                    progress_cb=_slskd_progress,
-                )
-                _active_downloads.pop(dl_key, None)
-                if ok:
-                    _log(f"    Downloaded via Soulseek")
-                    downloaded += 1
-                else:
-                    _log(f"    Download failed/timed out")
-            except Exception as e:
-                _active_downloads.pop(f"{artist} - {track_name}", None)
-                _log(f"    Soulseek error: {e}")
-            import time
-            time.sleep(2)
+            ok = slskd.wait_for_download(
+                username, filename, timeout=300,
+                progress_cb=_slskd_progress,
+            )
+            _active_downloads.pop(dl_key, None)
+            if ok:
+                _log(f"    Downloaded via Soulseek")
+                with _db_lock:
+                    db.conn.execute(
+                        "UPDATE tracks SET status='downloaded' "
+                        "WHERE spotify_uri=?", (t["spotify_uri"],))
+                    remaining = db.conn.execute(
+                        "SELECT COUNT(*) FROM tracks "
+                        "WHERE artist=? AND album=? AND status='pending'",
+                        (artist, album)).fetchone()[0]
+                    if remaining == 0:
+                        db.upsert_album(artist, album, status="done")
+                    db.conn.commit()
+                downloaded += 1
+            else:
+                _log(f"    Download failed/timed out")
+        except Exception as e:
+            _active_downloads.pop(f"{first_artist} - {track_name}", None)
+            _log(f"    Soulseek error: {e}")
+        import time
+        time.sleep(2)
 
-    _log(f"Soulseek fallback: {downloaded} tracks downloaded "
-         f"({searched} albums searched)")
+    _log(f"Soulseek: {downloaded}/{searched} tracks downloaded")
 
 
 def _normalize(s: str) -> str:
