@@ -915,6 +915,10 @@ def _run_sync(cfg: Config, db: TrackDB):
         if pencari:
             _pencari_bulk_download(pencari, db, cfg, albums)
 
+        if cfg.slskd_url:
+            _log("Searching Soulseek for remaining not-found tracks ...")
+            _slskd_fallback(cfg, db)
+
         submitted = []
         max_submit = int(os.environ.get("MAX_SUBMIT_PER_SYNC", "20"))
         new_submissions = 0
@@ -1088,10 +1092,6 @@ def _run_sync(cfg: Config, db: TrackDB):
         if cfg.pencari_url:
             _log("Searching PencariMusic for not-found tracks ...")
             _pencari_fallback(cfg, db)
-
-        if cfg.slskd_url:
-            _log("Searching Soulseek for not-found tracks ...")
-            _slskd_fallback(cfg, db)
 
         _check_and_download(db, torbox, cfg)
         _retry_stalled(db, torbox, prowlarr, cfg)
