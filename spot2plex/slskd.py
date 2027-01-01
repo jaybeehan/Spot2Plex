@@ -74,10 +74,21 @@ class SlskdClient:
         self._delete(f"/searches/{search_id}")
         return responses
 
+    @staticmethod
+    def _core_track_name(track: str) -> str:
+        import re
+        t = track.lower()
+        t = re.sub(r"\s*[\-–—]\s*(live|acoustic|radio\s*mix|remaster(ed)?|"
+                   r"bonus\s*track|single\s*version|deluxe|demo|remix|"
+                   r"feat\.?[^)]*)\s*(/\s*\w+)*\s*$", "", t, flags=re.IGNORECASE)
+        t = re.sub(r"\s*\(.*?\)\s*$", "", t)
+        return t.strip()
+
     def find_best_audio(self, responses: list[dict], artist: str = "",
                         track: str = "") -> tuple[str, dict] | None:
         candidates = []
-        needle_track = track.lower()
+        needle_full = track.lower()
+        needle_core = self._core_track_name(track)
         for resp in responses:
             username = resp.get("username", "")
             free = resp.get("freeUploadSlots", 0)
@@ -88,8 +99,9 @@ class SlskdClient:
                 if ext not in AUDIO_EXTENSIONS:
                     continue
                 name_lower = filename.lower().replace("\\", "/")
-                if needle_track and needle_track not in name_lower:
-                    continue
+                if needle_full and needle_full not in name_lower:
+                    if needle_core and needle_core not in name_lower:
+                        continue
                 is_flac = ext == ".flac"
                 size = f.get("size", 0)
                 bit_depth = 0
