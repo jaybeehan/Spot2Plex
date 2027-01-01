@@ -131,6 +131,7 @@ services:
     volumes:
       - ./data:/app/data
       - ./Liked:/Liked
+      - "${IMPORT_DIR:-/volume1/dropbox}:/import:ro"
     restart: unless-stopped
 
 volumes:

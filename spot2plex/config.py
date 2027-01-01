@@ -15,3 +15,4 @@ class Config:
             "SPOTIFY_REDIRECT_URI", "http://localhost:5000/callback")
         self.pencari_url = os.environ.get("PENCARI_URL", "")
         self.slskd_url = os.environ.get("SLSKD_URL", "")
+        self.import_dir = os.environ.get("IMPORT_DIR", "/import")

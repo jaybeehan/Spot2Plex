@@ -674,6 +674,87 @@ def create_app(cfg: Config | None = None) -> Flask:
             return jsonify(state="unknown"), 404
         return jsonify(status)
 
+    @app.route("/import-local/search")
+    def import_local_search():
+        q = request.args.get("q", "").strip().lower()
+        if not q:
+            return jsonify(ok=False, error="No query"), 400
+        import_root = Path(cfg.import_dir)
+        if not import_root.is_dir():
+            return jsonify(ok=False, error="Import directory not mounted"), 404
+        audio_exts = {'.flac', '.mp3', '.m4a', '.opus', '.ogg', '.aac',
+                      '.wav', '.wma', '.alac', '.ape'}
+        keywords = q.split()
+        results = []
+        try:
+            for f in import_root.rglob("*"):
+                if not f.is_file() or f.suffix.lower() not in audio_exts:
+                    continue
+                rel = str(f.relative_to(import_root))
+                path_lower = rel.lower()
+                if all(kw in path_lower for kw in keywords):
+                    results.append({"name": f.name, "path": rel,
+                                    "size": f.stat().st_size,
+                                    "folder": str(f.parent.relative_to(import_root))})
+                    if len(results) >= 50:
+                        break
+        except PermissionError:
+            return jsonify(ok=False, error="Permission denied"), 403
+        return jsonify(ok=True, files=results)
+
+    _import_status = {"state": "idle", "total": 0, "done": 0, "errors": [],
+                      "imported": []}
+
+    @app.route("/import-local/start", methods=["POST"])
+    def import_local_start():
+        if _import_status["state"] == "running":
+            return jsonify(ok=False, error="Import already running"), 409
+        data = request.get_json()
+        file_paths = data.get("files", [])
+        if not file_paths:
+            return jsonify(ok=False, error="No files selected"), 400
+
+        import_root = Path(cfg.import_dir)
+        _import_status.update(state="running", total=len(file_paths), done=0,
+                              errors=[], imported=[])
+
+        def _run():
+            import shutil as _shutil
+            for fp in file_paths:
+                src = (import_root / fp).resolve()
+                if not str(src).startswith(str(import_root.resolve())):
+                    _import_status["errors"].append(f"Invalid: {fp}")
+                    _import_status["done"] += 1
+                    continue
+                if not src.is_file():
+                    _import_status["errors"].append(f"Missing: {fp}")
+                    _import_status["done"] += 1
+                    continue
+                try:
+                    with tempfile.NamedTemporaryFile(
+                        suffix=src.suffix, delete=False
+                    ) as tmp:
+                        _shutil.copy2(str(src), tmp.name)
+                        tmp_path = tmp.name
+                    final = organize_file(tmp_path, cfg.music_dir)
+                    _import_status["imported"].append(os.path.basename(final))
+                except Exception as e:
+                    _import_status["errors"].append(f"{src.name}: {str(e)[:80]}")
+                    try:
+                        os.unlink(tmp_path)
+                    except Exception:
+                        pass
+                _import_status["done"] += 1
+            _import_status["state"] = "done"
+
+        t = threading.Thread(target=_run, daemon=True)
+        t.start()
+        return jsonify(ok=True)
+
+    @app.route("/import-local/status")
+    def import_local_status():
+        return jsonify(_import_status)
+
     @app.route("/review")
     def review():
         from . import __version__
