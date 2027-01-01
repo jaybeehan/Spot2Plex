@@ -339,11 +339,35 @@ function manualSearch(){
           html+='</div>';
         });
       }
+      if(d.soulseek&&d.soulseek.length){
+        d.soulseek.forEach(function(r){
+          var mb=r.size?Math.round(r.size/1048576)+' MB':'';
+          html+='<div style="display:flex;justify-content:space-between;align-items:center;padding:.5rem .6rem;background:var(--bg);border-radius:6px;margin-bottom:.3rem;gap:.6rem;">';
+          html+='<div style="flex:1;min-width:0;">';
+          html+='<div style="font-size:.8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="'+esc(r.name)+'">'+esc(r.name)+'</div>';
+          html+='<div style="font-size:.7rem;color:var(--dim);"><span style="font-size:.65rem;padding:.15rem .4rem;border-radius:3px;font-weight:600;background:#1db95430;color:var(--green);">Soulseek</span> '+esc(r.description)+'</div>';
+          html+='</div>';
+          html+='<button class="btn btn-green" style="font-size:.75rem;padding:.3rem .6rem;" onclick=\'manualDownloadSoulseek(this,'+JSON.stringify(JSON.stringify({username:r.username,filename:r.filename,size:r.size,name:r.name}))+')\'> Download</button>';
+          html+='</div>';
+        });
+      }
       if(!html)html='<div style="color:var(--dim);font-size:.85rem;">No results</div>';
       el.innerHTML=html;
     }).catch(function(e){
       el.innerHTML='<div style="color:var(--red, #e54545);font-size:.85rem;">Search failed: '+e.message+'</div>';
     });
+}
+
+function manualDownloadSoulseek(btn,dataStr){
+  btn.disabled=true;btn.textContent='...';
+  var data=JSON.parse(dataStr);
+  fetch('/not-found/submit-soulseek',{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(data)
+  }).then(function(r){return r.json()}).then(function(d){
+    if(d.ok){btn.textContent='Queued';btn.style.background='var(--green)';}
+    else{btn.textContent=(d.error||'Error').slice(0,30);btn.style.background='var(--red)';}
+  });
 }
 
 function manualDownloadPencari(btn,id,desc,name){

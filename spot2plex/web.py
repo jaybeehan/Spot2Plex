@@ -17,6 +17,7 @@ from .prowlarr import ProwlarrClient
 from .torbox import TorboxClient, TorboxError, TorboxLimitError, AUDIO_EXTENSIONS
 from .organizer import organize_file, read_metadata
 from .pencari import PencariClient
+from .slskd import SlskdClient
 from .spotify import SpotifyClient
 
 def _hash_from_torrent(data: bytes) -> str | None:
@@ -382,7 +383,43 @@ def create_app(cfg: Config | None = None) -> Flask:
                 })
         except Exception:
             pass
+        if cfg.slskd_url:
+            try:
+                slskd = SlskdClient(cfg.slskd_url)
+                responses = slskd.search(q, timeout=15)
+                for resp in responses[:10]:
+                    username = resp.get("username", "")
+                    for f in resp.get("files", [])[:3]:
+                        filename = f.get("filename", "")
+                        ext = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+                        if ext in AUDIO_EXTENSIONS:
+                            short = filename.replace("\\", "/").rsplit("/", 1)[-1]
+                            results.setdefault("soulseek", []).append({
+                                "name": short,
+                                "username": username,
+                                "filename": filename,
+                                "size": f.get("size", 0),
+                                "description": f"{ext[1:].upper()} · {f.get('size',0)//1_000_000} MB · from {username}",
+                            })
+            except Exception:
+                pass
         return jsonify(results)
+
+    @app.route("/not-found/submit-soulseek", methods=["POST"])
+    def not_found_submit_soulseek():
+        data = request.get_json()
+        username = data.get("username", "")
+        filename = data.get("filename", "")
+        size = data.get("size", 0)
+        name = data.get("name", "")
+        if not username or not filename:
+            return jsonify(ok=False, error="Missing username or filename"), 400
+        slskd = SlskdClient(cfg.slskd_url)
+        try:
+            slskd.download(username, {"filename": filename, "size": size})
+            return jsonify(ok=True)
+        except Exception as e:
+            return jsonify(ok=False, error=str(e)[:100]), 500
 
     @app.route("/not-found/submit-magnet", methods=["POST"])
     def not_found_submit_magnet():
@@ -1061,6 +1098,10 @@ def _run_sync(cfg: Config, db: TrackDB):
         if cfg.pencari_url:
             _log("Searching PencariMusic for not-found tracks ...")
             _pencari_fallback(cfg, db)
+
+        if cfg.slskd_url:
+            _log("Searching Soulseek for not-found tracks ...")
+            _slskd_fallback(cfg, db)
 
     except Exception as e:
         _log(f"Sync failed: {e}")
@@ -1744,6 +1785,61 @@ def _pencari_fallback(cfg: Config, db: TrackDB):
     if albums:
         _log(f"PencariMusic fallback: searching {len(albums)} not-found albums ...")
         _pencari_bulk_download(pencari, db, cfg, albums)
+
+
+def _slskd_fallback(cfg: Config, db: TrackDB):
+    slskd = SlskdClient(cfg.slskd_url)
+    rows = db.conn.execute(
+        "SELECT * FROM albums WHERE status IN ('not_found', 'no_link')"
+    ).fetchall()
+    if not rows:
+        _log("  No not-found albums to search on Soulseek.")
+        return
+
+    downloaded = 0
+    searched = 0
+    max_search = 15
+    for row in rows:
+        if searched >= max_search:
+            break
+        row = dict(row)
+        artist, album = row["artist"], row["album"]
+        tracks = db.conn.execute(
+            "SELECT * FROM tracks WHERE artist=? AND album=? AND status='pending'",
+            (artist, album),
+        ).fetchall()
+        if not tracks:
+            continue
+
+        searched += 1
+        for t in tracks:
+            t = dict(t)
+            track_name = t["track_name"]
+            query = f"{artist} {track_name}"
+            _log(f"  Soulseek: {artist} — {track_name}")
+            try:
+                responses = slskd.search(query, timeout=20)
+                result = slskd.find_best_audio(responses, artist, track_name)
+                if not result:
+                    _log(f"    Not found on Soulseek")
+                    continue
+                username, file_info = result
+                filename = file_info["filename"]
+                ext = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+                _log(f"    Found: {filename.split(chr(92))[-1]} from {username}")
+                slskd.download(username, file_info)
+                if slskd.wait_for_download(username, filename, timeout=300):
+                    _log(f"    Downloaded via Soulseek")
+                    downloaded += 1
+                else:
+                    _log(f"    Download failed/timed out")
+            except Exception as e:
+                _log(f"    Soulseek error: {e}")
+            import time
+            time.sleep(2)
+
+    _log(f"Soulseek fallback: {downloaded} tracks downloaded "
+         f"({searched} albums searched)")
 
 
 def _normalize(s: str) -> str:

@@ -14,3 +14,4 @@ class Config:
         self.spotify_redirect_uri = os.environ.get(
             "SPOTIFY_REDIRECT_URI", "http://localhost:5000/callback")
         self.pencari_url = os.environ.get("PENCARI_URL", "")
+        self.slskd_url = os.environ.get("SLSKD_URL", "")

@@ -1,0 +1,150 @@
+import time
+import uuid
+import requests
+from pathlib import Path
+
+from .torbox import AUDIO_EXTENSIONS
+
+
+class SlskdClient:
+    def __init__(self, base_url: str):
+        self.base_url = base_url.rstrip("/")
+        self.session = requests.Session()
+
+    def _get(self, path: str, **params):
+        resp = self.session.get(f"{self.base_url}/api/v0{path}", params=params)
+        resp.raise_for_status()
+        return resp.json()
+
+    def _post(self, path: str, json=None):
+        resp = self.session.post(f"{self.base_url}/api/v0{path}", json=json)
+        resp.raise_for_status()
+        return resp.json() if resp.content else {}
+
+    def _delete(self, path: str):
+        resp = self.session.delete(f"{self.base_url}/api/v0{path}")
+        resp.raise_for_status()
+
+    def search(self, query: str, timeout: int = 30) -> list[dict]:
+        search_id = str(uuid.uuid4())
+        self._post("/searches", json={
+            "id": search_id,
+            "searchText": query,
+            "searchTimeout": timeout,
+        })
+        deadline = time.time() + timeout + 5
+        while time.time() < deadline:
+            time.sleep(3)
+            info = self._get(f"/searches/{search_id}")
+            state = info.get("state", "")
+            if "Completed" in state or "TimedOut" in state:
+                break
+
+        responses = self._get(f"/searches/{search_id}/responses")
+        self._delete(f"/searches/{search_id}")
+        return responses
+
+    def find_best_audio(self, responses: list[dict], artist: str = "",
+                        track: str = "") -> tuple[str, dict] | None:
+        candidates = []
+        needle_artist = artist.lower()
+        needle_track = track.lower()
+        for resp in responses:
+            username = resp.get("username", "")
+            free = resp.get("freeUploadSlots", 0)
+            speed = resp.get("uploadSpeed", 0)
+            for f in resp.get("files", []):
+                filename = f.get("filename", "")
+                ext = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+                if ext not in AUDIO_EXTENSIONS:
+                    continue
+                name_lower = filename.lower().replace("\\", "/")
+                if needle_track and needle_track not in name_lower:
+                    continue
+                is_flac = ext == ".flac"
+                size = f.get("size", 0)
+                bit_depth = 0
+                sample_rate = 0
+                for attr in f.get("attributes", []):
+                    if attr.get("type") == "BitDepth":
+                        bit_depth = attr.get("value", 0)
+                    elif attr.get("type") == "SampleRate":
+                        sample_rate = attr.get("value", 0)
+                candidates.append({
+                    "username": username,
+                    "filename": filename,
+                    "size": size,
+                    "ext": ext,
+                    "is_flac": is_flac,
+                    "bit_depth": bit_depth,
+                    "sample_rate": sample_rate,
+                    "free_slots": free,
+                    "speed": speed,
+                })
+
+        if not candidates:
+            return None
+
+        def score(c):
+            s = 0
+            if c["is_flac"]:
+                s += 10000
+            if c["bit_depth"] >= 24:
+                s += 1000
+            if c["sample_rate"] >= 44100:
+                s += 500
+            s += min(c["size"] // 1_000_000, 500)
+            if c["free_slots"] > 0:
+                s += 2000
+            s += min(c["speed"] // 100_000, 500)
+            return s
+
+        best = max(candidates, key=score)
+        return best["username"], {
+            "filename": best["filename"],
+            "size": best["size"],
+        }
+
+    def download(self, username: str, file_info: dict):
+        self._post("/transfers/downloads/batches", json={
+            "username": username,
+            "files": [file_info],
+        })
+
+    def get_downloads(self, username: str = "") -> list[dict]:
+        if username:
+            return self._get(f"/transfers/downloads/{username}")
+        return self._get("/transfers/downloads")
+
+    def wait_for_download(self, username: str, filename: str,
+                          timeout: int = 600) -> bool:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                transfers = self._get(f"/transfers/downloads/{username}")
+                if isinstance(transfers, dict):
+                    transfers = transfers.get("directories", [])
+                for d in transfers:
+                    for f in d.get("files", []):
+                        if f.get("filename") == filename:
+                            state = f.get("state", "")
+                            if "Completed" in state and "Succeeded" in state:
+                                return True
+                            if "Errored" in state or "Cancelled" in state or "Rejected" in state:
+                                return False
+            except Exception:
+                pass
+            time.sleep(5)
+        return False
+
+    def search_and_download(self, artist: str, track: str,
+                            timeout: int = 30) -> bool:
+        query = f"{artist} {track}"
+        responses = self.search(query, timeout=timeout)
+        result = self.find_best_audio(responses, artist, track)
+        if not result:
+            return False
+        username, file_info = result
+        self.download(username, file_info)
+        return self.wait_for_download(username, file_info["filename"],
+                                      timeout=300)
