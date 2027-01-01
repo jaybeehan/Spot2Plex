@@ -1085,16 +1085,6 @@ def _run_sync(cfg: Config, db: TrackDB):
             _log(f"\nWaiting for {len(submitted)} albums on TorBox ...")
             _wait_and_download(db, torbox, cfg, submitted)
 
-        _check_and_download(db, torbox, cfg)
-        _retry_stalled(db, torbox, prowlarr, cfg)
-
-        _log("Sync complete.")
-        _log("Searching for review candidates ...")
-        _search_review_candidates(cfg, db)
-        _log("Review search done.")
-        _auto_accept_candidates(cfg, db, torbox)
-        _log("Auto-accept pass done.")
-
         if cfg.pencari_url:
             _log("Searching PencariMusic for not-found tracks ...")
             _pencari_fallback(cfg, db)
@@ -1102,6 +1092,16 @@ def _run_sync(cfg: Config, db: TrackDB):
         if cfg.slskd_url:
             _log("Searching Soulseek for not-found tracks ...")
             _slskd_fallback(cfg, db)
+
+        _check_and_download(db, torbox, cfg)
+        _retry_stalled(db, torbox, prowlarr, cfg)
+
+        _log("Searching for review candidates ...")
+        _search_review_candidates(cfg, db)
+        _log("Review search done.")
+        _auto_accept_candidates(cfg, db, torbox)
+        _log("Auto-accept pass done.")
+        _log("Sync complete.")
 
     except Exception as e:
         _log(f"Sync failed: {e}")
