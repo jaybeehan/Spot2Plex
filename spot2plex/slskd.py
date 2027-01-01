@@ -1,5 +1,3 @@
-import json
-import threading
 import time
 import uuid
 import requests
@@ -11,7 +9,6 @@ class SlskdClient:
     def __init__(self, base_url: str):
         self.base_url = base_url.rstrip("/")
         self.session = requests.Session()
-        self._token = None
         self._authenticate()
 
     def _authenticate(self):
@@ -20,98 +17,48 @@ class SlskdClient:
             json={"username": "slskd", "password": "slskd"},
         )
         if resp.ok:
-            self._token = resp.json().get("token", "")
+            token = resp.json().get("token", "")
+            self.session.headers.update({"Authorization": f"Bearer {token}"})
 
     def _get(self, path: str, **params):
         resp = self.session.get(f"{self.base_url}/api/v0{path}", params=params)
+        if resp.status_code == 401:
+            self._authenticate()
+            resp = self.session.get(f"{self.base_url}/api/v0{path}", params=params)
         resp.raise_for_status()
         return resp.json()
 
     def _post(self, path: str, json_data=None):
         resp = self.session.post(f"{self.base_url}/api/v0{path}", json=json_data)
+        if resp.status_code == 401:
+            self._authenticate()
+            resp = self.session.post(f"{self.base_url}/api/v0{path}", json=json_data)
         resp.raise_for_status()
         return resp.json() if resp.content else {}
 
     def _delete(self, path: str):
         resp = self.session.delete(f"{self.base_url}/api/v0{path}")
+        if resp.status_code == 401:
+            self._authenticate()
+            resp = self.session.delete(f"{self.base_url}/api/v0{path}")
         resp.raise_for_status()
 
+    def is_connected(self) -> bool:
+        try:
+            info = self._get("/application")
+            server = info.get("server", {})
+            return server.get("isConnected", False) and server.get("isLoggedIn", False)
+        except Exception:
+            return False
+
     def search(self, query: str, timeout: int = 30) -> list[dict]:
-        try:
-            return self._search_ws(query, timeout)
-        except Exception:
-            return self._search_rest(query, timeout)
-
-    def _search_ws(self, query: str, timeout: int = 30) -> list[dict]:
-        import websocket
-        search_id = str(uuid.uuid4())
-        ws_url = self.base_url.replace("http://", "ws://").replace("https://", "wss://")
-        ws_url = f"{ws_url}/hub?access_token={self._token}"
-
-        responses = []
-        done = threading.Event()
-        record_separator = "\x1e"
-
-        ws = websocket.create_connection(ws_url, timeout=5)
-        ws.send(json.dumps({"protocol": "json", "version": 1}) + record_separator)
-        handshake = ws.recv()
-        if "{}" not in handshake:
-            ws.close()
-            raise RuntimeError("SignalR handshake failed")
-
-        search_msg = {
-            "type": 1,
-            "target": "search",
-            "arguments": [{"searchText": query, "id": search_id}],
-        }
-        ws.send(json.dumps(search_msg) + record_separator)
-
-        deadline = time.time() + timeout + 5
-
-        def _reader():
-            while time.time() < deadline and not done.is_set():
-                try:
-                    ws.settimeout(2)
-                    raw = ws.recv()
-                    for part in raw.split(record_separator):
-                        part = part.strip()
-                        if not part:
-                            continue
-                        try:
-                            msg = json.loads(part)
-                        except json.JSONDecodeError:
-                            continue
-                        if msg.get("type") == 6:
-                            ws.send(json.dumps({"type": 6}) + record_separator)
-                        elif msg.get("type") == 1:
-                            target = msg.get("target", "")
-                            args = msg.get("arguments", [])
-                            if "Response" in target and args:
-                                resp_data = args[0] if isinstance(args[0], dict) else {}
-                                if resp_data:
-                                    responses.append(resp_data)
-                except Exception:
-                    continue
-            done.set()
-
-        reader = threading.Thread(target=_reader, daemon=True)
-        reader.start()
-        reader.join(timeout=timeout + 5)
-        done.set()
-        try:
-            ws.close()
-        except Exception:
-            pass
-        return responses
-
-    def _search_rest(self, query: str, timeout: int = 30) -> list[dict]:
         search_id = str(uuid.uuid4())
         self._post("/searches", json_data={
             "id": search_id,
             "searchText": query,
             "searchTimeout": timeout,
         })
-        deadline = time.time() + timeout + 5
+        deadline = time.time() + timeout + 10
         while time.time() < deadline:
             time.sleep(3)
             info = self._get(f"/searches/{search_id}")
