@@ -631,6 +631,14 @@ def create_app(cfg: Config | None = None) -> Flask:
 
     _yt_status = {}
 
+    @app.route("/api/tracks")
+    def api_tracks():
+        rows = db.conn.execute(
+            "SELECT artist, track_name, album, status, file_path "
+            "FROM tracks ORDER BY artist, album, track_name"
+        ).fetchall()
+        return jsonify([dict(r) for r in rows])
+
     @app.route("/youtube-dl/pending-tracks")
     def yt_pending_tracks():
         tracks = db.get_all_pending_tracks()
