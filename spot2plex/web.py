@@ -349,6 +349,23 @@ def create_app(cfg: Config | None = None) -> Flask:
         return render_template("not_found.html", albums=albums,
                                version=__version__)
 
+    @app.route("/pending")
+    def pending_page():
+        from . import __version__
+        tracks = db.get_all_pending_tracks()
+        album_map = {}
+        for t in tracks:
+            key = (t["artist"], t["album"])
+            if key not in album_map:
+                album_map[key] = {"artist": t["artist"], "album": t["album"],
+                                  "retries": 0, "tracks": []}
+            album_map[key]["tracks"].append({
+                "name": t["track_name"], "uri": t["spotify_uri"],
+            })
+        albums = sorted(album_map.values(), key=lambda a: a["artist"].lower())
+        return render_template("not_found.html", albums=albums,
+                               version=__version__, page_title="Pending")
+
     @app.route("/not-found/search")
     def not_found_search():
         q = request.args.get("q", "").strip()

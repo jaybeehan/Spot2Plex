@@ -89,7 +89,13 @@
   <!-- Stats -->
   <div class="stats">
     <div class="stat"><div class="n">{{ stats.downloaded }}</div><div class="l">Downloaded</div></div>
+    {% if stats.pending > 0 %}
+    <a href="/pending" class="stat" style="text-decoration:none;">
+      <div class="n">{{ stats.pending }}</div><div class="l">Pending</div>
+    </a>
+    {% else %}
     <div class="stat"><div class="n">{{ stats.pending }}</div><div class="l">Pending</div></div>
+    {% endif %}
     <div class="stat"><div class="n">{{ stats.submitted }}</div><div class="l">In TorBox</div></div>
     {% if stats.not_found > 0 %}
     <a href="/not-found" class="stat" style="text-decoration:none; border-color:var(--red);">

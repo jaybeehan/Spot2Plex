@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Spot2Plex — Not Found</title>
+<title>Spot2Plex — {{ page_title|default('Not Found') }}</title>
 <style>
   :root { --bg: #0f0f13; --card: #1a1a24; --border: #2a2a3a; --text: #e0e0e8;
           --dim: #888; --green: #1db954; --green-d: #168d40; --red: #e54545;
@@ -74,7 +74,7 @@
   <div class="top-bar">
     <div>
       <a href="/" style="font-size:.85rem">&larr; Back</a>
-      <span style="margin-left:1rem; font-weight:600;">Not Found</span>
+      <span style="margin-left:1rem; font-weight:600;">{{ page_title|default('Not Found') }}</span>
     </div>
     <span class="count" id="album-count">{{ albums|length }} albums</span>
   </div>
