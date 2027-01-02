@@ -1361,6 +1361,11 @@ def _wait_and_download(db: TrackDB, torbox: TorboxClient, cfg: Config,
                     info = torbox.get_torrent(tid)
                 except Exception as e:
                     _log(f"  Error checking {artist} — {album}: {e}")
+                    if "404" in str(e) or "Not Found" in str(e):
+                        db.upsert_album(artist, album, status="pending",
+                                        torbox_id=None)
+                        _log(f"    Cleared stale TorBox ID — will re-search")
+                    del pending[(artist, album)]
                     continue
 
             state = (info.get("download_state") or "").lower()
