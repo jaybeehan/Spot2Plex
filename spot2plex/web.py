@@ -591,6 +591,9 @@ def create_app(cfg: Config | None = None) -> Flask:
         artist = data.get("artist", "")
         album = data.get("album", "")
         db.upsert_album(artist, album, status="dismissed")
+        tracks = db.get_pending_tracks(artist, album)
+        for t in tracks:
+            db.mark_track_downloaded(t["spotify_uri"], "dismissed")
         return jsonify(ok=True)
 
     @app.route("/not-found/mark-done", methods=["POST"])
