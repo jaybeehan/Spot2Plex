@@ -1997,7 +1997,7 @@ def _slskd_fallback(cfg: Config, db: TrackDB):
                     "speed": speed, "format": _e.lstrip(".").upper(),
                 }
             ok = slskd.wait_for_download(
-                username, filename, timeout=300,
+                username, filename, timeout=600,
                 progress_cb=_slskd_progress,
             )
             _active_downloads.pop(dl_key, None)
