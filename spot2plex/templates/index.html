@@ -223,6 +223,19 @@
     <div id="import-progress" style="margin-top:.6rem;font-size:.85rem;color:var(--dim);"></div>
   </div>
 
+  <!-- Fix Wrong Downloads -->
+  <div class="card">
+    <h3 style="margin-bottom:.6rem;">Fix Wrong Downloads</h3>
+    <div class="row">
+      <div class="grow">
+        <input type="text" id="fix-search-input" placeholder="Search downloaded tracks (artist, song name)..."
+               onkeydown="if(event.key==='Enter'){event.preventDefault();fixSearch();}">
+      </div>
+      <button type="button" class="btn btn-green" onclick="fixSearch()">Search</button>
+    </div>
+    <div id="fix-results" style="margin-top:.6rem;max-height:400px;overflow-y:auto;"></div>
+  </div>
+
   <!-- Active Downloads -->
   <div class="card" id="downloads-card" style="display:none;">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.8rem;">
@@ -540,6 +553,44 @@ function importFile(btn,path){
         }
       });
     },1000);
+  });
+}
+
+function fixSearch(){
+  var q=document.getElementById('fix-search-input').value.trim();
+  if(!q)return;
+  var el=document.getElementById('fix-results');
+  el.innerHTML='<div style="color:var(--dim);font-size:.85rem;">Searching...</div>';
+  fetch('/api/tracks/search?q='+encodeURIComponent(q))
+    .then(function(r){return r.json()})
+    .then(function(tracks){
+      if(!tracks.length){el.innerHTML='<div style="color:var(--dim);font-size:.85rem;">No matching downloaded tracks</div>';return;}
+      var html='';
+      tracks.forEach(function(t){
+        html+='<div style="display:flex;justify-content:space-between;align-items:center;padding:.5rem .6rem;background:var(--bg);border-radius:6px;margin-bottom:.3rem;gap:.6rem;">';
+        html+='<div style="flex:1;min-width:0;">';
+        html+='<div style="font-size:.8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">'+esc(t.artist)+' — '+esc(t.track_name)+'</div>';
+        html+='<div style="font-size:.7rem;color:var(--dim);">'+esc(t.album)+'</div>';
+        html+='</div>';
+        html+='<button class="btn" style="font-size:.75rem;padding:.3rem .6rem;background:var(--red);color:#fff;" '
+          +'onclick="flagWrong(this,\''+esc(t.spotify_uri).replace(/'/g,"\\'")+'\')">Flag Wrong</button>';
+        html+='</div>';
+      });
+      el.innerHTML=html;
+    });
+}
+function flagWrong(btn,uri){
+  btn.disabled=true;btn.textContent='...';
+  fetch('/api/tracks/flag-wrong',{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({spotify_uri:uri})
+  }).then(function(r){return r.json()}).then(function(d){
+    if(d.ok){
+      btn.textContent='Moved to Not Found';btn.style.background='var(--green)';
+      btn.parentElement.style.opacity='.4';
+    }else{
+      btn.textContent=(d.error||'Error').slice(0,20);btn.disabled=false;
+    }
   });
 }
 

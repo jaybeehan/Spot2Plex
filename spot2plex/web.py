@@ -639,6 +639,48 @@ def create_app(cfg: Config | None = None) -> Flask:
         ).fetchall()
         return jsonify([dict(r) for r in rows])
 
+    @app.route("/api/tracks/search")
+    def api_tracks_search():
+        q = request.args.get("q", "").strip().lower()
+        if not q:
+            return jsonify([])
+        keywords = q.split()
+        rows = db.conn.execute(
+            "SELECT spotify_uri, artist, track_name, album, file_path "
+            "FROM tracks WHERE status='downloaded'"
+        ).fetchall()
+        results = []
+        for r in rows:
+            haystack = f"{r['artist']} {r['track_name']} {r['album']}".lower()
+            if all(kw in haystack for kw in keywords):
+                results.append(dict(r))
+        results.sort(key=lambda t: (t["artist"], t["track_name"]))
+        return jsonify(results[:20])
+
+    @app.route("/api/tracks/flag-wrong", methods=["POST"])
+    def api_tracks_flag_wrong():
+        data = request.get_json()
+        uri = data.get("spotify_uri", "")
+        if not uri:
+            return jsonify(ok=False, error="No track specified"), 400
+        row = db.conn.execute(
+            "SELECT artist, album, file_path FROM tracks WHERE spotify_uri=?",
+            (uri,),
+        ).fetchone()
+        if not row:
+            return jsonify(ok=False, error="Track not found"), 404
+        file_path = row["file_path"] or ""
+        if file_path and file_path != "manual":
+            full_path = os.path.join(cfg.music_dir, file_path) if not os.path.isabs(file_path) else file_path
+            try:
+                if os.path.isfile(full_path):
+                    os.remove(full_path)
+            except Exception:
+                pass
+        db.mark_track_status(uri, "pending")
+        db.upsert_album(row["artist"], row["album"], status="not_found")
+        return jsonify(ok=True)
+
     @app.route("/youtube-dl/pending-tracks")
     def yt_pending_tracks():
         tracks = db.get_all_pending_tracks()
