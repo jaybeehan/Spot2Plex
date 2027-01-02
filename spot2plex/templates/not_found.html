@@ -117,7 +117,7 @@
       <input class="search-input" type="text"
              value="{{ a.artist }} {{ a.album }}"
              onkeydown="if(event.key==='Enter')doSearch(this)"
-             placeholder="Search PencariMusic + Prowlarr...">
+             placeholder="Search PencariMusic + Soulseek + Prowlarr...">
       <div style="display:flex; gap:.3rem; margin-bottom:.5rem;">
         <button class="btn btn-green" style="font-size:.75rem; padding:.3rem .6rem;"
                 onclick="doSearch(this.parentElement.previousElementSibling)">Search</button>
@@ -199,6 +199,20 @@ function doSearch(input) {
           html += '</div>';
         });
       }
+      if (d.soulseek && d.soulseek.length) {
+        d.soulseek.forEach(function(r) {
+          html += '<div class="result">';
+          html += '<div class="r-info">';
+          html += '<div class="r-title" title="' + esc(r.name) + '">' + esc(r.name) + '</div>';
+          html += '<div class="r-meta"><span class="r-tag" style="background:#1db95430;color:var(--green);">Soulseek</span> ' + esc(r.description) + '</div>';
+          html += '</div>';
+          html += '<button class="btn btn-green" style="font-size:.75rem;padding:.3rem .6rem;" '
+            + "onclick='submitSoulseek(this,\"" + esc(artist) + '","' + esc(album) + "\","
+            + JSON.stringify(JSON.stringify({username:r.username,filename:r.filename,size:r.size,name:r.name}))
+            + ")'>Download</button>";
+          html += '</div>';
+        });
+      }
       if (!html) html = '<div style="color:var(--dim);font-size:.8rem;padding:.5rem;">No results</div>';
       results.innerHTML = html;
     });
@@ -243,6 +257,27 @@ function submitProwlarr(btn, artist, album, dataStr) {
       } else {
         btn.textContent = (d.error||'Error').slice(0,30);
         btn.style.background = 'var(--red)';
+      }
+    });
+}
+
+function submitSoulseek(btn, artist, album, dataStr) {
+  btn.disabled = true;
+  btn.textContent = '...';
+  var data = JSON.parse(dataStr);
+  fetch('/not-found/submit-soulseek', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(data)
+  }).then(function(r) { return r.json(); })
+    .then(function(d) {
+      if (d.ok) {
+        btn.textContent = 'Queued';
+        btn.style.background = 'var(--green)';
+      } else {
+        btn.textContent = (d.error||'Error').slice(0,20);
+        btn.style.background = 'var(--red)';
+        btn.disabled = false;
       }
     });
 }
