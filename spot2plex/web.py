@@ -549,6 +549,17 @@ def create_app(cfg: Config | None = None) -> Flask:
         db.upsert_album(artist, album, status="dismissed")
         return jsonify(ok=True)
 
+    @app.route("/not-found/mark-done", methods=["POST"])
+    def not_found_mark_done():
+        data = request.get_json()
+        artist = data.get("artist", "")
+        album = data.get("album", "")
+        db.upsert_album(artist, album, status="done")
+        tracks = db.get_pending_tracks(artist, album)
+        for t in tracks:
+            db.mark_track_downloaded(t["spotify_uri"], "manual")
+        return jsonify(ok=True, marked=len(tracks))
+
     @app.route("/reset-not-found", methods=["POST"])
     def reset_not_found():
         n = db.reset_not_found()

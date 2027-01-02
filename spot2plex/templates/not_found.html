@@ -93,6 +93,7 @@
       <div class="album-title">
         <span class="artist">{{ a.artist }}</span> — {{ a.album }}
       </div>
+      <button class="btn-dismiss" style="border-color:var(--green);color:var(--green);" onclick="markAlbumDone(this, '{{ a.artist|e }}', '{{ a.album|e }}')">Mark Done</button>
       <button class="btn-dismiss" onclick="dismiss(this, '{{ a.artist|e }}', '{{ a.album|e }}')">Dismiss</button>
     </div>
     {% if a.tracks %}
@@ -286,6 +287,26 @@ function dismiss(btn, artist, album) {
   }).then(function() {
     markDone(btn);
   });
+}
+
+function markAlbumDone(btn, artist, album) {
+  btn.disabled = true;
+  btn.textContent = '...';
+  fetch('/not-found/mark-done', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({artist: artist, album: album})
+  }).then(function(r) { return r.json(); })
+    .then(function(d) {
+      if (d.ok) {
+        btn.textContent = 'Done';
+        markDone(btn);
+      } else {
+        btn.textContent = 'Error';
+        btn.style.borderColor = 'var(--red)';
+        btn.style.color = 'var(--red)';
+      }
+    });
 }
 
 function markDone(el) {
