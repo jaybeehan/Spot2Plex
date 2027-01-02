@@ -67,6 +67,7 @@ def _hash_from_torrent(data: bytes) -> str | None:
 
 
 _sync_status: dict = {"running": False, "message": "", "log": []}
+_sync_cancel = threading.Event()
 _torbox_status: dict = {"ready": 0, "downloading": 0, "stalled": 0,
                         "total": 0, "details": []}
 _active_downloads: dict = {}
@@ -301,6 +302,14 @@ def create_app(cfg: Config | None = None) -> Flask:
     @app.route("/sync-status")
     def sync_status_json():
         return jsonify(_sync_status)
+
+    @app.route("/sync/stop", methods=["POST"])
+    def stop_sync():
+        if not _sync_status["running"]:
+            return jsonify(ok=False, error="No sync running")
+        _sync_cancel.set()
+        _log("Stop requested — finishing current step ...")
+        return jsonify(ok=True)
 
     @app.route("/torbox-status")
     def torbox_status_json():
@@ -1177,6 +1186,7 @@ def _refresh_playlists(cfg: Config, db: TrackDB):
 
 def _run_sync(cfg: Config, db: TrackDB):
     with _sync_lock:
+        _sync_cancel.clear()
         _sync_status["running"] = True
         _sync_status["log"] = []
         _sync_status["message"] = "Starting sync ..."
@@ -1225,6 +1235,9 @@ def _run_sync(cfg: Config, db: TrackDB):
 
         torbox_full = False
         for (artist, album), tracks in albums.items():
+            if _sync_cancel.is_set():
+                _log("Sync stopped by user.")
+                break
             if torbox_full:
                 break
             if torbox.calls_remaining() < 5:
@@ -1385,23 +1398,29 @@ def _run_sync(cfg: Config, db: TrackDB):
         if new_submissions:
             _log(f"Submitted {new_submissions} new albums this cycle "
                  f"(max {max_submit})")
-        if submitted:
+        if submitted and not _sync_cancel.is_set():
             _log(f"\nWaiting for {len(submitted)} albums on TorBox ...")
             _wait_and_download(db, torbox, cfg, submitted)
 
-        if cfg.pencari_url:
+        if cfg.pencari_url and not _sync_cancel.is_set():
             _log("Searching PencariMusic for not-found tracks ...")
             _pencari_fallback(cfg, db)
 
-        _check_and_download(db, torbox, cfg)
-        _retry_stalled(db, torbox, prowlarr, cfg)
+        if not _sync_cancel.is_set():
+            _check_and_download(db, torbox, cfg)
+            _retry_stalled(db, torbox, prowlarr, cfg)
 
-        _log("Searching for review candidates ...")
-        _search_review_candidates(cfg, db)
-        _log("Review search done.")
-        _auto_accept_candidates(cfg, db, torbox)
-        _log("Auto-accept pass done.")
-        _log("Sync complete.")
+        if not _sync_cancel.is_set():
+            _log("Searching for review candidates ...")
+            _search_review_candidates(cfg, db)
+            _log("Review search done.")
+            _auto_accept_candidates(cfg, db, torbox)
+            _log("Auto-accept pass done.")
+
+        if _sync_cancel.is_set():
+            _log("Sync stopped.")
+        else:
+            _log("Sync complete.")
 
     except Exception as e:
         _log(f"Sync failed: {e}")

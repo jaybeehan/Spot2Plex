@@ -266,6 +266,9 @@
             {% if sync_status.running %}Syncing ...{% else %}Sync Now{% endif %}
           </button>
         </form>
+        {% if sync_status.running %}
+        <button class="btn btn-red" style="font-size:.85rem;padding:.4rem .8rem;" onclick="fetch('/sync/stop',{method:'POST'}).then(function(){location.reload()})">Stop</button>
+        {% endif %}
       </div>
     </div>
     <div class="sync-box {{ 'running' if sync_status.running else 'idle' }}">
