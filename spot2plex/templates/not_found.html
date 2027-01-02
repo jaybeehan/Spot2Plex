@@ -265,6 +265,8 @@ function submitSoulseek(btn, artist, album, dataStr) {
   btn.disabled = true;
   btn.textContent = '...';
   var data = JSON.parse(dataStr);
+  data.artist = artist;
+  data.album = album;
   fetch('/not-found/submit-soulseek', {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
@@ -272,8 +274,23 @@ function submitSoulseek(btn, artist, album, dataStr) {
   }).then(function(r) { return r.json(); })
     .then(function(d) {
       if (d.ok) {
-        btn.textContent = 'Queued';
-        btn.style.background = 'var(--green)';
+        btn.textContent = 'Downloading...';
+        var poll = setInterval(function() {
+          fetch('/not-found/soulseek-status/' + d.id)
+            .then(function(r) { return r.json(); })
+            .then(function(s) {
+              if (s.state === 'done') {
+                clearInterval(poll);
+                btn.textContent = 'Done';
+                markDone(btn);
+              } else if (s.state === 'error') {
+                clearInterval(poll);
+                btn.textContent = 'Failed';
+                btn.style.background = 'var(--red)';
+                btn.disabled = false;
+              }
+            });
+        }, 5000);
       } else {
         btn.textContent = (d.error||'Error').slice(0,20);
         btn.style.background = 'var(--red)';

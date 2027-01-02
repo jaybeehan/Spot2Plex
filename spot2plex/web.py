@@ -403,21 +403,48 @@ def create_app(cfg: Config | None = None) -> Flask:
                 pass
         return jsonify(results)
 
+    _slskd_manual_status = {}
+
     @app.route("/not-found/submit-soulseek", methods=["POST"])
     def not_found_submit_soulseek():
         data = request.get_json()
         username = data.get("username", "")
         filename = data.get("filename", "")
         size = data.get("size", 0)
-        name = data.get("name", "")
+        artist = data.get("artist", "")
+        album = data.get("album", "")
         if not username or not filename:
             return jsonify(ok=False, error="Missing username or filename"), 400
         slskd = SlskdClient(cfg.slskd_url)
         try:
             slskd.download(username, {"filename": filename, "size": size})
-            return jsonify(ok=True)
         except Exception as e:
             return jsonify(ok=False, error=str(e)[:100]), 500
+
+        dl_id = hashlib.md5(f"{username}:{filename}".encode()).hexdigest()[:8]
+        _slskd_manual_status[dl_id] = {"state": "downloading"}
+
+        def _wait():
+            ok = slskd.wait_for_download(username, filename, timeout=600)
+            if ok:
+                tracks = db.get_pending_tracks(artist, album)
+                for t in tracks:
+                    db.mark_track_downloaded(t["spotify_uri"], "")
+                if db.count_pending_for_album(artist, album) == 0:
+                    db.upsert_album(artist, album, status="done")
+                _slskd_manual_status[dl_id] = {"state": "done"}
+            else:
+                _slskd_manual_status[dl_id] = {"state": "error"}
+
+        threading.Thread(target=_wait, daemon=True).start()
+        return jsonify(ok=True, id=dl_id)
+
+    @app.route("/not-found/soulseek-status/<dl_id>")
+    def not_found_soulseek_status(dl_id):
+        status = _slskd_manual_status.get(dl_id)
+        if not status:
+            return jsonify(state="unknown"), 404
+        return jsonify(**status)
 
     @app.route("/not-found/submit-magnet", methods=["POST"])
     def not_found_submit_magnet():
