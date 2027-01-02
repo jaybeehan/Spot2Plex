@@ -78,10 +78,12 @@ class SlskdClient:
     def _track_keywords(track: str) -> list[str]:
         import re
         t = track.lower()
-        t = re.sub(r"\s*[\-–—]\s*(live|acoustic|radio\s*mix|remaster(ed)?|"
-                   r"bonus\s*track|single\s*version|deluxe|demo|remix|"
+        t = re.sub(r"\s*[\-–—]\s*(live|acoustic|radio\s*(mix|edit)|club\s*mix|"
+                   r"remaster(ed)?|bonus\s*track|single\s*version|deluxe|"
+                   r"demo|remix|edit|mix|version|"
                    r"feat\.?[^)]*)\s*(/\s*\w+)*\s*$", "", t, flags=re.IGNORECASE)
-        t = re.sub(r"\s*\(.*?\)\s*$", "", t)
+        t = re.sub(r"\s*\([^)]*\)\s*", " ", t)
+        t = re.sub(r"\s*\[[^\]]*\]\s*", " ", t)
         t = re.sub(r"[^\w\s]", "", t)
         stop = {"a", "an", "the", "of", "in", "on", "at", "to", "for", "and",
                 "or", "is", "it", "my", "your"}
@@ -92,7 +94,12 @@ class SlskdClient:
     def _name_matches(keywords: list[str], path_lower: str) -> bool:
         import re
         path_clean = re.sub(r"[^\w\s]", "", path_lower)
-        return all(kw in path_clean for kw in keywords)
+        if not keywords:
+            return False
+        matched = sum(1 for kw in keywords if kw in path_clean)
+        if len(keywords) <= 2:
+            return matched == len(keywords)
+        return matched / len(keywords) >= 0.75
 
     def find_best_audio(self, responses: list[dict], artist: str = "",
                         track: str = "") -> tuple[str, dict] | None:
